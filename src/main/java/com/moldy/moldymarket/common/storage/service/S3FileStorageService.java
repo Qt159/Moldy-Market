@@ -208,7 +208,7 @@ public class S3FileStorageService implements FileStorageService {
             fileContentValidator.validate(actualContentType, content);
         } catch (InvalidFileContentException exception) {
             return completeUpload(storedFile, ownerId, actualSize, false,
-                    "Content validation failed");
+                    contentValidationFailureReason(exception));
         } catch (S3Exception exception) {
             log.error("S3 object content read failed. fileId={}, awsStatus={}",
                     fileId, exception.statusCode());
@@ -224,6 +224,14 @@ public class S3FileStorageService implements FileStorageService {
         }
 
         return completeUpload(storedFile, ownerId, actualSize, true, null);
+    }
+
+    private String contentValidationFailureReason(InvalidFileContentException exception) {
+        String detail = exception.getMessage();
+        if (detail == null || detail.isBlank()) return "Content validation failed";
+        detail = detail.replaceAll("[\\r\\n\\t]", " ");
+        if (detail.length() > 200) detail = detail.substring(0, 200);
+        return "Content validation failed: " + detail;
     }
 
     private FileResponse completeUpload(StoredFile file, UUID ownerId, long actualSize,

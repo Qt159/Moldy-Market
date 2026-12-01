@@ -3,6 +3,10 @@ package com.moldy.moldymarket.user.service;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.response.PagedResponse;
+import com.moldy.moldymarket.common.storage.entity.StoredFile;
+import com.moldy.moldymarket.common.storage.enums.FilePurpose;
+import com.moldy.moldymarket.common.storage.enums.FileStatus;
+import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
 import com.moldy.moldymarket.role.entity.Role;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
 import com.moldy.moldymarket.user.dto.request.ChangePasswordRequest;
@@ -55,6 +59,9 @@ class UserServiceTest {
 
     @Mock
     private UserMapper userMapper;
+
+    @Mock
+    private StoredFileRepository storedFileRepository;
 
     @InjectMocks
     private UserService userService;
@@ -143,6 +150,72 @@ class UserServiceTest {
         assertThat(sampleUser.getFullName()).isEqualTo("Updated Name");
         assertThat(sampleUser.getPhone()).isEqualTo("0987654321");
         verify(userRepository).save(sampleUser);
+    }
+
+    @Test
+    void avatarFileMustExistBelongToUserBeConfirmedAndHaveAvatarPurpose() {
+        Authentication auth = mockAuth(userId);
+        UUID fileId = UUID.randomUUID();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(sampleUser));
+        StoredFile valid = StoredFile.builder().id(fileId).ownerId(userId)
+                .purpose(FilePurpose.USER_AVATAR).status(FileStatus.AVAILABLE).build();
+        when(storedFileRepository.findById(fileId)).thenReturn(Optional.of(valid));
+        when(userRoleRepository.findAllByUserId(userId)).thenReturn(List.of());
+        doReturn(List.of()).when(auth).getAuthorities();
+        when(userMapper.toProfileResponse(any(User.class), anyList(), anyList(), any()))
+                .thenReturn(new UserProfileReSponse(userId, "user@example.com", "Name", null, null,
+                        UserStatus.ACTIVE, 0, List.of(), List.of(), null, sampleUser.getCreatedAt()));
+
+        UserProfileReSponse response = userService.updateMyProfile(auth,
+                new UpdateProfileRequest("Name", null, null, fileId));
+        assertThat(sampleUser.getAvatarFileId()).isEqualTo(fileId);
+        assertThat(response.avatarUrl()).isEqualTo("/api/v1/files/" + fileId + "/view");
+    }
+
+    @Test
+    void avatarRejectsMissingForeignPendingAndWrongPurposeFiles() {
+        Authentication auth = mockAuth(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(sampleUser));
+        UUID fileId = UUID.randomUUID();
+        assertThatThrownBy(() -> userService.updateMyProfile(auth, new UpdateProfileRequest("Name", null, null, fileId)))
+                .isInstanceOf(AppException.class);
+
+        StoredFile foreign = StoredFile.builder().id(fileId).ownerId(UUID.randomUUID())
+                .purpose(FilePurpose.USER_AVATAR).status(FileStatus.AVAILABLE).build();
+        when(storedFileRepository.findById(fileId)).thenReturn(Optional.of(foreign));
+        assertThatThrownBy(() -> userService.updateMyProfile(auth, new UpdateProfileRequest("Name", null, null, fileId)))
+                .isInstanceOf(AppException.class);
+
+        StoredFile pending = StoredFile.builder().id(fileId).ownerId(userId)
+                .purpose(FilePurpose.USER_AVATAR).status(FileStatus.PENDING).build();
+        when(storedFileRepository.findById(fileId)).thenReturn(Optional.of(pending));
+        assertThatThrownBy(() -> userService.updateMyProfile(auth, new UpdateProfileRequest("Name", null, null, fileId)))
+                .isInstanceOf(AppException.class);
+
+        StoredFile wrongPurpose = StoredFile.builder().id(fileId).ownerId(userId)
+                .purpose(FilePurpose.PRODUCT_IMAGE).status(FileStatus.AVAILABLE).build();
+        when(storedFileRepository.findById(fileId)).thenReturn(Optional.of(wrongPurpose));
+        assertThatThrownBy(() -> userService.updateMyProfile(auth, new UpdateProfileRequest("Name", null, null, fileId)))
+                .isInstanceOf(AppException.class);
+    }
+
+    @Test
+    void legacyAvatarCannotPersistPresignedUploadUrlAndEmptyUrlClearsAvatar() {
+        Authentication auth = mockAuth(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(sampleUser));
+        assertThatThrownBy(() -> userService.updateMyProfile(auth,
+                new UpdateProfileRequest("Name", null, "https://s3.test/x?X-Amz-Signature=secret", null)))
+                .isInstanceOf(AppException.class);
+        sampleUser.setAvatarFileId(UUID.randomUUID());
+        sampleUser.setAvatarUrl("old");
+        when(userRoleRepository.findAllByUserId(userId)).thenReturn(List.of());
+        doReturn(List.of()).when(auth).getAuthorities();
+        when(userMapper.toProfileResponse(any(User.class), anyList(), anyList(), any()))
+                .thenReturn(new UserProfileReSponse(userId, "user@example.com", "Name", null, "old",
+                        UserStatus.ACTIVE, 0, List.of(), List.of(), null, sampleUser.getCreatedAt()));
+        userService.updateMyProfile(auth, new UpdateProfileRequest("Name", null, "", null));
+        assertThat(sampleUser.getAvatarFileId()).isNull();
+        assertThat(sampleUser.getAvatarUrl()).isNull();
     }
 
     @Test
