@@ -3,6 +3,7 @@ import com.moldy.moldymarket.appraiser.dto.request.RegisterAppraiserRequest;
 import com.moldy.moldymarket.appraiser.dto.request.UpdateAppraiserProfileRequest;
 import com.moldy.moldymarket.appraiser.dto.request.RejectAppraiserRequest;
 import com.moldy.moldymarket.appraiser.dto.request.SuspendAppraiserRequest;
+import com.moldy.moldymarket.appraiser.dto.response.AdminAppraiserDetailResponse;
 import com.moldy.moldymarket.appraiser.dto.response.AppraiserProfileResponse;
 import com.moldy.moldymarket.appraiser.dto.response.AppraiserPublicProfileResponse;
 import com.moldy.moldymarket.appraiser.dto.response.AppraiserRegistrationResponse;
@@ -178,6 +179,16 @@ public class AppraiserService {
                 AppraiserStatus.PENDING, pageable);
         return appraisers.map(this::buildAdminProfileResponse);
     }
+    @Transactional(readOnly = true)
+    public AdminAppraiserDetailResponse getAdminAppraiserDetail(UUID appraiserId) {
+        Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        return new AdminAppraiserDetailResponse(
+                buildAdminProfileResponse(appraiser),
+                appraiser.getRejectionReason(),
+                appraiser.getSuspensionReason(),
+                appraiser.getSuspensionUntil());
+    }
+
     @Transactional(readOnly = true)
     public AppraiserStatusResponse getStatus(UUID appraiserId) {
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);

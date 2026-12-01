@@ -3,6 +3,7 @@ package com.moldy.moldymarket.appraiser.controller;
 
 import com.moldy.moldymarket.appraiser.dto.request.RejectAppraiserRequest;
 import com.moldy.moldymarket.appraiser.dto.request.SuspendAppraiserRequest;
+import com.moldy.moldymarket.appraiser.dto.response.AdminAppraiserDetailResponse;
 import com.moldy.moldymarket.appraiser.dto.response.AppraiserProfileResponse;
 import com.moldy.moldymarket.appraiser.dto.response.AppraiserStatusResponse;
 import com.moldy.moldymarket.appraiser.enums.AppraiserStatus;
@@ -45,6 +46,12 @@ public class AdminAppraiserController {
             @PageableDefault(size = 20) Pageable pageable) {
 
         return ApiResponse.success("Pending appraisers retrieved successfully", appraiserService.getPendingAppraisers(pageable));
+    }
+
+    @GetMapping("/{appraiserId}")
+    @Operation(summary = "Xem chi tiết hồ sơ chuyên gia thẩm định")
+    public ApiResponse<AdminAppraiserDetailResponse> getAppraiserDetail(@PathVariable UUID appraiserId) {
+        return ApiResponse.success(appraiserService.getAdminAppraiserDetail(appraiserId));
     }
 
     @GetMapping("/{appraiserId}/status")
