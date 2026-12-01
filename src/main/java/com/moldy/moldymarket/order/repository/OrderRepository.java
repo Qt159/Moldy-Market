@@ -1,5 +1,6 @@
 package com.moldy.moldymarket.order.repository;
 
+import com.moldy.moldymarket.order.dto.response.AdminOrderSummaryResponse;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import org.springframework.data.domain.Page;
@@ -18,6 +19,10 @@ import java.util.UUID;
 
 @Repository
 public interface OrderRepository extends JpaRepository<Order, UUID> {
+    Page<AdminOrderSummaryResponse> findAllProjectedBy(Pageable pageable);
+
+    Page<AdminOrderSummaryResponse> findAllProjectedByStatus(OrderStatus status, Pageable pageable);
+
     @Query("select distinct o from Order o left join fetch o.orderItems where o.id in :ids")
     List<Order> findAllByIdInWithItems(@Param("ids") Collection<UUID> ids);
 

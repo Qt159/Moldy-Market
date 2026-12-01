@@ -2,7 +2,10 @@ package com.moldy.moldymarket.order.service;
 
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.config.CurrentUser;
+import com.moldy.moldymarket.order.dto.response.AdminOrderDetailResponse;
+import com.moldy.moldymarket.order.dto.response.AdminOrderSummaryResponse;
 import com.moldy.moldymarket.order.dto.response.OrderResponse;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
@@ -25,6 +28,9 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,6 +54,26 @@ public class OrderService {
     ApplicationEventPublisher applicationEventPublisher;
     VoucherService voucherService;
     WalletService walletService;
+
+    @Transactional(readOnly = true)
+    public PagedResponse<AdminOrderSummaryResponse> getAdminOrders(OrderStatus status, Pageable requestedPage) {
+        var sort = Sort.by(Sort.Direction.DESC, "createdAt", "id");
+        var pageable = PageRequest.of(requestedPage.getPageNumber(), requestedPage.getPageSize(), sort);
+
+        var orders = status == null
+                ? orderRepository.findAllProjectedBy(pageable)
+                : orderRepository.findAllProjectedByStatus(status, pageable);
+
+        return PagedResponse.of(orders, orders.getContent(), pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminOrderDetailResponse getAdminOrderDetail(UUID orderId) {
+        var order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_EXISTED));
+
+        return AdminOrderDetailResponse.from(orderResponses.toResponse(order));
+    }
 
     @Transactional(readOnly = true)
     public List<OrderResponse> getAllOrderByBuyerId(){
