@@ -4,6 +4,7 @@ import com.moldy.moldymarket.offer.entity.Offer;
 import com.moldy.moldymarket.offer.enums.OfferSide;
 import com.moldy.moldymarket.offer.enums.OfferStatus;
 import com.moldy.moldymarket.offer.event.OfferEvent;
+import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.shared.notification.NotificationEvent;
 import com.moldy.shared.notification.NotificationType;
 import org.junit.jupiter.api.Test;
@@ -15,10 +16,11 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 class NotificationEventFactoryOfferTest {
 
-    private final NotificationEventFactory factory = new NotificationEventFactory();
+    private final NotificationEventFactory factory = new NotificationEventFactory(mock(UserRepository.class));
 
     @Test
     void fromOfferEvent_mapsInitialPendingToOfferReceivedAndCounterToOfferCountered() {
