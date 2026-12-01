@@ -31,8 +31,10 @@ public class BrevoEmailService {
             String apiKey,
             String senderEmail,
             String senderName) {
-        this(HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build(), objectMapper,
-                apiKey, senderEmail, senderName, SEND_EMAIL_URI, REQUEST_TIMEOUT);
+        this(HttpClient.newBuilder().connectTimeout(configuredTimeout(
+                        "BREVO_CONNECT_TIMEOUT_SECONDS", CONNECT_TIMEOUT)).build(), objectMapper,
+                apiKey, senderEmail, senderName, SEND_EMAIL_URI,
+                configuredTimeout("BREVO_REQUEST_TIMEOUT_SECONDS", REQUEST_TIMEOUT));
     }
 
     BrevoEmailService(
@@ -97,7 +99,8 @@ public class BrevoEmailService {
 
         int status = response.statusCode();
         if (status >= 200 && status < 300) {
-            validateSuccessResponse(response.body());
+            // Brevo's API contract allows optional response fields. A 2xx status
+            // means the provider accepted the message; retrying an empty body risks duplicates.
             return;
         }
         if (status == 408 || status == 429 || status >= 500) {
@@ -107,23 +110,19 @@ public class BrevoEmailService {
         throw new PermanentDeliveryException("Brevo rejected the email with HTTP status " + status, status);
     }
 
-    private void validateSuccessResponse(String body) {
-        if (body == null || body.isBlank()) {
-            throw new RetryableException("Brevo returned an empty response body",
-                    new IOException("Empty Brevo response"));
-        }
-        try {
-            var node = objectMapper.readTree(body);
-            if (!node.isObject() || (!node.hasNonNull("messageId") && !node.hasNonNull("messageIds"))) {
-                throw new RetryableException("Brevo returned an unexpected response structure",
-                        new IOException("Unexpected Brevo response structure"));
-            }
-        } catch (JsonProcessingException e) {
-            throw new RetryableException("Brevo response is not valid JSON", e);
-        }
-    }
-
     private static String trimToEmpty(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    private static Duration configuredTimeout(String variable, Duration fallback) {
+        String value = System.getenv(variable);
+        if (value == null || value.isBlank()) return fallback;
+        try {
+            long seconds = Long.parseLong(value);
+            if (seconds < 1 || seconds > 300) throw new NumberFormatException();
+            return Duration.ofSeconds(seconds);
+        } catch (NumberFormatException exception) {
+            throw new IllegalStateException(variable + " must be an integer from 1 to 300", exception);
+        }
     }
 }

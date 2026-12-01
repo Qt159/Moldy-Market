@@ -5,13 +5,13 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
-import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 public class DynamoDbService {
 
@@ -33,58 +33,11 @@ public class DynamoDbService {
         this.tableName = tableName;
     }
 
-    public void saveNotification(NotificationEvent event) {
-        String pk = userPk(event.userId());
-        String sk = "NOTIFICATION#" + event.createdAt() + "#" + event.notificationId();
-
-        long expiresAt = Instant.now()
-                .plus(TTL_DAYS, ChronoUnit.DAYS)
-                .getEpochSecond();
-
-        Map<String, AttributeValue> item = new HashMap<>();
-
-        item.put("PK", AttributeValue.fromS(pk));
-        item.put("SK", AttributeValue.fromS(sk));
-        item.put("notificationId", AttributeValue.fromS(event.notificationId()));
-        item.put("userId", AttributeValue.fromS(event.userId()));
-        item.put("type", AttributeValue.fromS(event.type().name()));
-        item.put("title", AttributeValue.fromS(event.title()));
-        item.put("content", AttributeValue.fromS(event.content()));
-        item.put("isRead", AttributeValue.fromBool(false));
-        item.put("isDeleted", AttributeValue.fromBool(false));
-        item.put("createdAt", AttributeValue.fromS(event.createdAt().toString()));
-        item.put("expiresAt", AttributeValue.fromN(String.valueOf(expiresAt)));
-
-        if (event.referenceType() != null) {
-            item.put("referenceType", AttributeValue.fromS(event.referenceType()));
-        }
-
-        if (event.referenceId() != null) {
-            item.put("referenceId", AttributeValue.fromS(event.referenceId()));
-        }
-
-        try {
-            client.putItem(PutItemRequest.builder()
-                    .tableName(tableName)
-                    .item(item)
-                    .conditionExpression(
-                            "attribute_not_exists(PK) AND attribute_not_exists(SK)")
-                    .build());
-
-        } catch (ConditionalCheckFailedException ignored) {
-            // Notification đã tồn tại: idempotent success.
-
-        } catch (DynamoDbException e) {
-            throw new RetryableException(
-                    "Cannot save notification: "
-                            + event.notificationId(), e);
-        }
-    }
-
     /** Claim one channel delivery so an SQS retry does not resend completed work. */
-    public boolean claimDelivery(NotificationEvent event, String channel) {
-        String pk = userPk(event.userId());
-        String sk = channel + "#" + event.notificationId();
+    public String claimDelivery(NotificationEvent event, String channel) {
+        String pk = "EVENT#" + event.eventId();
+        String sk = channel;
+        String token = UUID.randomUUID().toString();
 
         long now = Instant.now().getEpochSecond();
         long leaseUntil = now + DELIVERY_LEASE_SECONDS;
@@ -92,19 +45,19 @@ public class DynamoDbService {
 
         Map<String, AttributeValue> values = new HashMap<>();
         values.put(":sending", AttributeValue.fromS("SENDING"));
-        values.put(":sent", AttributeValue.fromS("SENT"));
         values.put(":failed", AttributeValue.fromS("FAILED"));
         values.put(":now", AttributeValue.fromN(String.valueOf(now)));
         values.put(":lease", AttributeValue.fromN(
                 String.valueOf(leaseUntil)));
         values.put(":expires", AttributeValue.fromN(String.valueOf(expiresAt)));
+        values.put(":token", AttributeValue.fromS(token));
 
         try {
             client.updateItem(UpdateItemRequest.builder()
                     .tableName(tableName)
                     .key(key(pk, sk))
                     .updateExpression(
-                            "SET #status = :sending, leaseUntil = :lease, expiresAt = :expires")
+                            "SET #status = :sending, leaseUntil = :lease, expiresAt = :expires, claimToken = :token")
                     .conditionExpression(
                             "attribute_not_exists(#status) " +
                             "OR #status = :failed " +
@@ -114,11 +67,11 @@ public class DynamoDbService {
                     .expressionAttributeValues(values)
                     .build());
 
-            return true;
+            return token;
 
         } catch (ConditionalCheckFailedException e) {
             // Đang được xử lý hoặc đã SENT.
-            return false;
+            return null;
 
         } catch (DynamoDbException e) {
             throw new RetryableException(
@@ -127,40 +80,30 @@ public class DynamoDbService {
         }
     }
 
-    public void markDeliverySent(NotificationEvent event, String channel) {
-        updateDeliveryStatus(event, channel, "SENT", null);
+    public void markDeliverySent(NotificationEvent event, String channel, String token) {
+        updateDeliveryStatus(event, channel, token, "SENT", null);
     }
 
-    public void markDeliveryFailed(NotificationEvent event, String channel, String errorMessage) {
-        updateDeliveryStatus(event, channel, "FAILED", errorMessage);
+    public void markDeliveryFailed(NotificationEvent event, String channel, String token, String errorMessage) {
+        updateDeliveryStatus(event, channel, token, "FAILED", errorMessage);
     }
 
     public void markDeliveryPermanentlyFailed(
-            NotificationEvent event, String channel, String errorMessage) {
-        updateDeliveryStatus(event, channel, "PERMANENT_FAILED", errorMessage);
-    }
-
-    public boolean claimEmailDelivery(NotificationEvent event) {
-        return claimDelivery(event, "EMAIL");
-    }
-
-    public void markEmailSent(NotificationEvent event) {
-        markDeliverySent(event, "EMAIL");
-    }
-
-    public void markEmailFailed(NotificationEvent event, String errorMessage) {
-        markDeliveryFailed(event, "EMAIL", errorMessage);
+            NotificationEvent event, String channel, String token, String errorMessage) {
+        updateDeliveryStatus(event, channel, token, "PERMANENT_FAILED", errorMessage);
     }
 
     private void updateDeliveryStatus(
-            NotificationEvent event, String channel, String status, String errorMessage) {
-        String pk = userPk(event.userId());
-        String sk = channel + "#" + event.notificationId();
+            NotificationEvent event, String channel, String token, String status, String errorMessage) {
+        String pk = "EVENT#" + event.eventId();
+        String sk = channel;
 
         Map<String, String> names = Map.of("#status", "deliveryStatus");
 
         Map<String, AttributeValue> values = new HashMap<>();
         values.put(":status", AttributeValue.fromS(status));
+        values.put(":sending", AttributeValue.fromS("SENDING"));
+        values.put(":token", AttributeValue.fromS(token));
 
         String updateExpression = "SET #status = :status";
 
@@ -176,8 +119,8 @@ public class DynamoDbService {
             client.updateItem(UpdateItemRequest.builder()
                     .tableName(tableName)
                     .key(key(pk, sk))
-                    .updateExpression(updateExpression + " REMOVE leaseUntil")
-                    .conditionExpression("attribute_exists(PK)")
+                    .updateExpression(updateExpression + " REMOVE leaseUntil, claimToken")
+                    .conditionExpression("attribute_exists(PK) AND #status = :sending AND claimToken = :token")
                     .expressionAttributeNames(names)
                     .expressionAttributeValues(values)
                     .build());
@@ -193,10 +136,6 @@ public class DynamoDbService {
         return Map.of(
                 "PK", AttributeValue.fromS(pk),
                 "SK", AttributeValue.fromS(sk));
-    }
-
-    private String userPk(String userId) {
-        return "USER#" + userId;
     }
 
     private static String requireEnvironmentVariable(String name) {

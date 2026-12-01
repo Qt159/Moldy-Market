@@ -36,6 +36,21 @@ public class NotificationController {
         return ResponseEntity.ok(ApiResponse.success(service.getPage(userId, safeLimit, token)));
     }
 
+    @Operation(summary = "Unread notification count")
+    @GetMapping("/unread-count")
+    public ResponseEntity<ApiResponse<Long>> unreadCount(
+            @Parameter(hidden = true) @AuthenticationPrincipal CustomUserDetails userDetails) {
+        return ResponseEntity.ok(ApiResponse.success(service.unreadCount(userDetails.getUserId().toString())));
+    }
+
+    @Operation(summary = "Mark all notifications as read")
+    @PatchMapping("/read-all")
+    public ResponseEntity<Void> markAllRead(
+            @Parameter(hidden = true) @AuthenticationPrincipal CustomUserDetails userDetails) {
+        service.markAllRead(userDetails.getUserId().toString());
+        return ResponseEntity.noContent().build();
+    }
+
     @Operation(summary = "Xem chi tiết thông báo", description = "Lấy thông tin chi tiết của một thông báo theo ID")
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<NotificationRecord>> getById(

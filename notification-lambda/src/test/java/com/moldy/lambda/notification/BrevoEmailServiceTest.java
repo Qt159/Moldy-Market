@@ -53,15 +53,21 @@ class BrevoEmailServiceTest {
         );
 
         sampleEvent = new NotificationEvent(
-                "noti-123",
-                "user-456",
+                1,
+                "44444444-4444-4444-4444-444444444444",
+                "OrderCompleted",
+                "11111111-1111-1111-1111-111111111111",
+                "ORDER",
+                "33333333-3333-3333-3333-333333333333",
+                "22222222-2222-2222-2222-222222222222",
                 NotificationType.ORDER_COMPLETED,
                 "ORDER",
-                "ord-789",
+                "33333333-3333-3333-3333-333333333333",
                 "Đơn hàng hoàn tất",
                 "Đơn hàng của bạn đã hoàn tất thành công.",
                 Instant.now(),
-                "buyer@example.com"
+                "buyer@example.com",
+                true
         );
     }
 
@@ -69,7 +75,6 @@ class BrevoEmailServiceTest {
     @DisplayName("Successful API response (201 Created) accepts the email")
     void successfulApiResponseAcceptsEmail() throws Exception {
         when(httpResponse.statusCode()).thenReturn(201);
-        when(httpResponse.body()).thenReturn("{\"messageId\":\"<20261124.test@smtp-relay.brevo.com>\"}");
         when(httpClient.<String>send(any(HttpRequest.class), any())).thenReturn(httpResponse);
 
         service.sendEmail(sampleEvent);
@@ -216,39 +221,32 @@ class BrevoEmailServiceTest {
     }
 
     @Test
-    @DisplayName("Malformed provider response (non-JSON) throws RetryableException")
-    void malformedProviderResponseThrowsRetryableException() throws Exception {
+    @DisplayName("Successful provider status accepts an empty response body")
+    void successfulStatusAcceptsEmptyResponseBody() throws Exception {
         when(httpResponse.statusCode()).thenReturn(200);
-        when(httpResponse.body()).thenReturn("<html><head><title>502 Bad Gateway</title></head></html>");
         when(httpClient.<String>send(any(HttpRequest.class), any())).thenReturn(httpResponse);
 
-        assertThatThrownBy(() -> service.sendEmail(sampleEvent))
-                .isInstanceOf(RetryableException.class)
-                .hasMessageContaining("not valid JSON");
+        service.sendEmail(sampleEvent);
     }
 
     @Test
-    @DisplayName("Unexpected provider response structure (missing messageId) throws RetryableException")
-    void unexpectedProviderResponseStructureThrowsRetryableException() throws Exception {
+    @DisplayName("Successful provider status does not retry due to optional response fields")
+    void successfulStatusAcceptsResponseWithoutMessageId() throws Exception {
         when(httpResponse.statusCode()).thenReturn(200);
-        when(httpResponse.body()).thenReturn("{\"status\":\"ok\"}");
         when(httpClient.<String>send(any(HttpRequest.class), any())).thenReturn(httpResponse);
 
-        assertThatThrownBy(() -> service.sendEmail(sampleEvent))
-                .isInstanceOf(RetryableException.class)
-                .hasMessageContaining("unexpected response structure");
+        service.sendEmail(sampleEvent);
     }
 
     @Test
     @DisplayName("Provider response bodies are not exposed in exceptions")
     void doesNotExposeProviderResponseBody() throws Exception {
         String sensitiveBody = "{\"debug\":\"private-provider-detail\"}";
-        when(httpResponse.statusCode()).thenReturn(200);
-        when(httpResponse.body()).thenReturn(sensitiveBody);
+        when(httpResponse.statusCode()).thenReturn(400);
         when(httpClient.<String>send(any(HttpRequest.class), any())).thenReturn(httpResponse);
 
         assertThatThrownBy(() -> service.sendEmail(sampleEvent))
-                .isInstanceOf(RetryableException.class)
+                .isInstanceOf(PermanentDeliveryException.class)
                 .hasMessageNotContaining("private-provider-detail");
     }
 }

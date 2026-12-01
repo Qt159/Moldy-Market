@@ -3,7 +3,6 @@ package com.moldy.moldymarket.notification.outbox;
 import tools.jackson.databind.ObjectMapper;
 import com.moldy.moldymarket.notification.publisher.NotificationPublisher;
 import com.moldy.shared.notification.NotificationEvent;
-import com.moldy.moldymarket.user.repository.UserRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -15,13 +14,13 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
+/** Claims eligible outbox rows and publishes each event to SQS outside the claim transaction. */
 @Slf4j
 @ConditionalOnProperty(name = "notifications.outbox.enabled", havingValue = "true")
 @Component
 public class OutboxPublisher {
     private final OutboxRepository repository;
     private final NotificationPublisher publisher;
-    private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
     private final int batchSize;
     private final int maxRetries;
@@ -32,7 +31,6 @@ public class OutboxPublisher {
     public OutboxPublisher(
             OutboxRepository repository,
             NotificationPublisher publisher,
-            UserRepository userRepository,
             ObjectMapper objectMapper,
             @Value("${outbox.publisher.batch-size:20}") int batchSize,
             @Value("${outbox.publisher.max-retries:12}") int maxRetries,
@@ -51,7 +49,6 @@ public class OutboxPublisher {
         }
         this.repository = repository;
         this.publisher = publisher;
-        this.userRepository = userRepository;
         this.objectMapper = objectMapper;
         this.batchSize = batchSize;
         this.maxRetries = maxRetries;
@@ -70,25 +67,35 @@ public class OutboxPublisher {
     private void publishOne(ClaimedOutboxEvent row) {
         try {
             NotificationEvent event = objectMapper.readValue(row.payload(), NotificationEvent.class);
-            if (event.type().sendsEmail()) {
-                var user = userRepository.findById(UUID.fromString(event.userId())).orElse(null);
-                if (user != null) event = event.withRecipientEmail(user.getEmail());
-            }
+
             publisher.publish(event);
+
             if (repository.markPublished(row.id(), row.claimToken())) {
                 log.info("Outbox event published. outboxId={}, notificationId={}",
                         row.id(), row.notificationId());
             } else {
-                log.warn("Outbox claim lost after publish. outboxId={}, notificationId={}",
+                log.warn("Outbox claim lost after publish. outboxId={}, notificationId={}. " +
+                        "Event may be published twice, but DynamoDB idempotency will prevent duplicates.",
                         row.id(), row.notificationId());
             }
         } catch (Exception exception) {
             Duration delay = retryDelay(row.retryCount());
             boolean updated = repository.recordFailure(row.id(), row.claimToken(), maxRetries,
                     delay, safeError(exception));
-            log.warn("Outbox publish failed. outboxId={}, notificationId={}, retryable={}, delaySeconds={}",
-                    row.id(), row.notificationId(), updated && row.retryCount() + 1 < maxRetries,
-                    delay.toSeconds());
+
+            if (updated && row.retryCount() + 1 < maxRetries) {
+                log.warn("Outbox publish failed, will retry. outboxId={}, notificationId={}, " +
+                        "retryCount={}, nextRetryInSeconds={}",
+                        row.id(), row.notificationId(), row.retryCount() + 1, delay.toSeconds());
+            } else if (updated) {
+                log.error("Outbox publish failed permanently after {} retries. " +
+                        "Manual intervention required. outboxId={}, notificationId={}",
+                        maxRetries, row.id(), row.notificationId());
+            } else {
+                log.debug("Outbox publish failed but claim was lost. " +
+                        "Another worker may retry. outboxId={}, notificationId={}",
+                        row.id(), row.notificationId());
+            }
         }
     }
 

@@ -175,7 +175,8 @@ public class DisputeService {
                 disputeRequest.getOrderId(),
                 disputeRequest.getBuyerId(),
                 disputeRequest.getSellerId(),
-                disputeRequest.getStatus()
+                disputeRequest.getStatus(),
+                disputeRequest.getReviewedAt()
         ));
         return withMedia(disputeMapper.toDisputeResponse(disputeRequest), disputeRequest);
     }

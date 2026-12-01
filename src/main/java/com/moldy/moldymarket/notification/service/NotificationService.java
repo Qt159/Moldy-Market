@@ -2,141 +2,140 @@ package com.moldy.moldymarket.notification.service;
 
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.notification.domain.NotificationEntity;
 import com.moldy.moldymarket.notification.dto.NotificationPageResponse;
 import com.moldy.moldymarket.notification.dto.NotificationRecord;
+import com.moldy.moldymarket.notification.infrastructure.NotificationJpaRepository;
+import com.moldy.shared.notification.NotificationEvent;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.HashMap;
-import java.util.Map;
-import org.springframework.beans.factory.annotation.Value;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
-import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
-import software.amazon.awssdk.services.dynamodb.model.*;
-import tools.jackson.databind.ObjectMapper;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class NotificationService {
-    private static final String PREFIX = "NOTIFICATION#";
-    private final DynamoDbClient db;
-    private final ObjectMapper json;
-    private final String table;
+    private final NotificationJpaRepository repository;
 
-    public NotificationService(DynamoDbClient db, ObjectMapper json,
-            @Value("${aws.dynamodb.notifications-table:notifications}") String table) {
-        this.db = db;
-        this.json = json;
-        this.table = table;
+    public NotificationService(NotificationJpaRepository repository) {
+        this.repository = repository;
     }
 
+    @Transactional
+    public void create(NotificationEvent event) {
+        UUID id = UUID.fromString(event.notificationId());
+        UUID userId = UUID.fromString(event.userId());
+        String referenceId = event.referenceId();
+        repository.insertIfAbsent(id, userId, event.type().name(), event.title(), event.content(),
+                event.referenceType(), referenceId, event.createdAt());
+    }
+
+    @Transactional(readOnly = true)
     public NotificationPageResponse getPage(String userId, int limit, String token) {
+        UUID owner = UUID.fromString(userId);
         int safeLimit = Math.min(Math.max(limit, 1), 50);
-        var request = QueryRequest.builder().tableName(table).consistentRead(true).scanIndexForward(false)
-                .limit(safeLimit).keyConditionExpression("PK = :pk AND begins_with(SK, :prefix)")
-                .filterExpression("attribute_not_exists(deletedAt) AND (attribute_not_exists(expiresAt) OR expiresAt > :now)")
-                .expressionAttributeValues(Map.of(":pk", string("USER#" + userId), ":prefix", string(PREFIX),
-                        ":now", number(Instant.now().getEpochSecond())));
-        if (token != null) request.exclusiveStartKey(cursor(userId, token));
-        var result = db.query(request.build());
-        String next = null;
-        if (result.hasLastEvaluatedKey() && !result.lastEvaluatedKey().isEmpty()) {
-            next = encode(json.writeValueAsString(Map.of("userId", userId, "key", result.lastEvaluatedKey().get("SK").s())));
-        }
-        return NotificationPageResponse.builder().items(result.items().stream().map(item -> record(userId, item)).toList())
-                .limit(safeLimit).nextToken(next).hasMore(next != null).build();
+        Cursor cursor = token == null ? null : decodeCursor(owner, token);
+        PageRequest page = PageRequest.of(0, safeLimit + 1);
+        List<NotificationEntity> rows = cursor == null
+                ? repository.findFirstPage(owner, page)
+                : repository.findAfterCursor(owner, cursor.createdAt(), cursor.id(), page);
+        boolean hasMore = rows.size() > safeLimit;
+        List<NotificationEntity> pageRows = rows.stream().limit(safeLimit).toList();
+        List<NotificationRecord> items = pageRows.stream().map(this::record).toList();
+        NotificationEntity last = pageRows.isEmpty() ? null : pageRows.get(pageRows.size() - 1);
+        String next = hasMore && last != null ? encode(owner, last) : null;
+        return NotificationPageResponse.builder().items(items).limit(safeLimit).nextToken(next).hasMore(hasMore).build();
     }
 
-    public NotificationRecord getById(String userId, String notificationId) {
-        var item = find(userId, decodeId(notificationId));
-        if (item.containsKey("deletedAt")) throw new AppException(ErrorCode.NOTIFICATION_NOT_FOUND);
-        return record(userId, item);
+    @Transactional(readOnly = true)
+    public NotificationRecord getById(String userId, String id) {
+        NotificationEntity entity = owned(userId, id);
+        if (entity.getDeletedAt() != null) throw new AppException(ErrorCode.NOTIFICATION_NOT_FOUND);
+        return record(entity);
     }
 
-    public void markAsRead(String userId, String notificationId) { update(userId, notificationId, Action.READ); }
-    public void markAsUnread(String userId, String notificationId) { update(userId, notificationId, Action.UNREAD); }
-    public void softDelete(String userId, String notificationId) { update(userId, notificationId, Action.DELETE); }
-    public void restore(String userId, String notificationId) { update(userId, notificationId, Action.RESTORE); }
-
-    private void update(String userId, String id, Action action) {
-        String sk = decodeId(id);
-        Instant now = Instant.now();
-        var values = new HashMap<String, AttributeValue>();
-        values.put(":epoch", number(now.getEpochSecond()));
-        String expression;
-        if (action == Action.READ) {
-            expression = "SET isRead = :read, readAt = if_not_exists(readAt, :time)";
-            values.put(":read", AttributeValue.builder().bool(true).build());
-            values.put(":time", string(now.toString()));
-        } else if (action == Action.UNREAD) {
-            expression = "SET isRead = :read REMOVE readAt";
-            values.put(":read", AttributeValue.builder().bool(false).build());
-        } else if (action == Action.DELETE) {
-            expression = "SET deletedAt = :time";
-            values.put(":time", string(now.toString()));
-        } else expression = "REMOVE deletedAt";
-        String deletionCondition = action == Action.RESTORE ? "attribute_exists(deletedAt)" : "attribute_not_exists(deletedAt)";
-        try {
-            db.updateItem(UpdateItemRequest.builder().tableName(table).key(key(userId, sk))
-                    .updateExpression(expression).expressionAttributeValues(values)
-                    .conditionExpression("attribute_exists(PK) AND attribute_exists(SK) AND " + deletionCondition
-                            + " AND (attribute_not_exists(expiresAt) OR expiresAt > :epoch)").build());
-        } catch (ConditionalCheckFailedException exception) {
-            var item = find(userId, sk);
-            if (action == Action.DELETE && item.containsKey("deletedAt"))
-                throw new AppException(ErrorCode.NOTIFICATION_ALREADY_DELETED);
-            if (action == Action.RESTORE && !item.containsKey("deletedAt"))
-                throw new AppException(ErrorCode.NOTIFICATION_NOT_DELETED);
-            throw new AppException(ErrorCode.NOTIFICATION_NOT_FOUND);
-        }
+    @Transactional(readOnly = true)
+    public long unreadCount(String userId) {
+        return repository.countUnread(UUID.fromString(userId));
     }
 
-    private Map<String, AttributeValue> find(String userId, String sk) {
-        var item = db.getItem(GetItemRequest.builder().tableName(table).key(key(userId, sk)).consistentRead(true).build()).item();
-        if (item.isEmpty() || (item.containsKey("expiresAt")
-                && Long.parseLong(item.get("expiresAt").n()) <= Instant.now().getEpochSecond()))
-            throw new AppException(ErrorCode.NOTIFICATION_NOT_FOUND);
-        return item;
+    @Transactional
+    public void markAllRead(String userId) {
+        repository.markAllRead(UUID.fromString(userId));
     }
 
-    private NotificationRecord record(String userId, Map<String, AttributeValue> item) {
-        return NotificationRecord.builder().id(encode(text(item, "SK"))).userId(userId)
-                .type(text(item, "type")).title(text(item, "title")).message(text(item, "content"))
-                .relatedEntityId(text(item, "referenceId")).relatedEntityType(text(item, "referenceType"))
-                .read(item.containsKey("isRead") && Boolean.TRUE.equals(item.get("isRead").bool()))
-                .deleted(item.containsKey("deletedAt")).createdAt(time(item, "createdAt")).readAt(time(item, "readAt")).build();
+    @Transactional
+    public void markAsRead(String userId, String id) {
+        NotificationEntity notification = active(userId, id);
+        notification.markRead(Instant.now());
     }
 
-    private Map<String, AttributeValue> cursor(String userId, String token) {
-        String owner, sk;
-        try {
-            var node = json.readTree(decode(token, 4096));
-            if (!node.path("userId").isTextual() || !node.path("key").isTextual()) throw new IllegalArgumentException();
-            owner = node.path("userId").asText(); sk = node.path("key").asText();
-            validateKey(sk);
-        } catch (RuntimeException exception) { throw new AppException(ErrorCode.INVALID_PAGINATION_TOKEN); }
-        if (!userId.equals(owner)) throw new AppException(ErrorCode.PAGINATION_TOKEN_USER_MISMATCH);
-        return key(userId, sk);
+    @Transactional
+    public void markAsUnread(String userId, String id) {
+        active(userId, id).markUnread();
     }
 
-    private static String decodeId(String id) {
-        try { String sk = decode(id, 1600); validateKey(sk); return sk; }
+    @Transactional
+    public void softDelete(String userId, String id) {
+        NotificationEntity notification = owned(userId, id);
+        if (notification.getDeletedAt() != null) throw new AppException(ErrorCode.NOTIFICATION_ALREADY_DELETED);
+        notification.softDelete(Instant.now());
+    }
+
+    @Transactional
+    public void restore(String userId, String id) {
+        NotificationEntity notification = owned(userId, id);
+        if (notification.getDeletedAt() == null) throw new AppException(ErrorCode.NOTIFICATION_NOT_DELETED);
+        notification.restore();
+    }
+
+    private NotificationEntity owned(String userId, String id) {
+        UUID owner = UUID.fromString(userId);
+        UUID notificationId;
+        try { notificationId = UUID.fromString(id); }
         catch (RuntimeException exception) { throw new AppException(ErrorCode.NOTIFICATION_NOT_FOUND); }
+        NotificationEntity notification = repository.findById(notificationId)
+                .orElseThrow(() -> new AppException(ErrorCode.NOTIFICATION_NOT_FOUND));
+        if (!owner.equals(notification.getUserId())) throw new AppException(ErrorCode.NOTIFICATION_NOT_FOUND);
+        return notification;
     }
-    private static void validateKey(String sk) {
-        if (sk.length() > 1024 || !sk.startsWith(PREFIX)) throw new IllegalArgumentException();
-        int separator = sk.indexOf('#', PREFIX.length());
-        if (separator < 0 || separator == sk.length() - 1) throw new IllegalArgumentException();
-        Instant.parse(sk.substring(PREFIX.length(), separator));
+
+    private NotificationEntity active(String userId, String id) {
+        NotificationEntity notification = owned(userId, id);
+        if (notification.getDeletedAt() != null) throw new AppException(ErrorCode.NOTIFICATION_NOT_FOUND);
+        return notification;
     }
-    private static String decode(String value, int max) {
-        if (value == null || value.isEmpty() || value.length() > max) throw new IllegalArgumentException();
-        return new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8);
+
+    private NotificationRecord record(NotificationEntity entity) {
+        return NotificationRecord.builder().id(entity.getId().toString()).userId(entity.getUserId().toString())
+                .type(entity.getType()).title(entity.getTitle()).message(entity.getContent())
+                .relatedEntityId(entity.getReferenceId())
+                .relatedEntityType(entity.getReferenceType()).read(entity.isRead())
+                .deleted(entity.getDeletedAt() != null).createdAt(entity.getCreatedAt())
+                .readAt(entity.getReadAt()).build();
     }
-    private static String encode(String value) { return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(StandardCharsets.UTF_8)); }
-    private static Map<String, AttributeValue> key(String userId, String sk) { return Map.of("PK", string("USER#" + userId), "SK", string(sk)); }
-    private static AttributeValue string(String value) { return AttributeValue.builder().s(value).build(); }
-    private static AttributeValue number(long value) { return AttributeValue.builder().n(Long.toString(value)).build(); }
-    private static String text(Map<String, AttributeValue> item, String name) { return item.containsKey(name) ? item.get(name).s() : null; }
-    private static Instant time(Map<String, AttributeValue> item, String name) { String value = text(item, name); return value == null ? null : Instant.parse(value); }
-    private enum Action { READ, UNREAD, DELETE, RESTORE }
+
+    private static String encode(UUID owner, NotificationEntity last) {
+        String value = owner + "|" + last.getCreatedAt() + "|" + last.getId();
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static Cursor decodeCursor(UUID owner, String token) {
+        try {
+            if (token == null || token.isBlank() || token.length() > 512) throw new IllegalArgumentException();
+            String[] parts = new String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8).split("\\|", -1);
+            if (parts.length != 3) throw new IllegalArgumentException();
+            if (!owner.equals(UUID.fromString(parts[0]))) throw new AppException(ErrorCode.PAGINATION_TOKEN_USER_MISMATCH);
+            return new Cursor(Instant.parse(parts[1]), UUID.fromString(parts[2]));
+        } catch (AppException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw new AppException(ErrorCode.INVALID_PAGINATION_TOKEN);
+        }
+    }
+
+    private record Cursor(Instant createdAt, UUID id) {}
 }
