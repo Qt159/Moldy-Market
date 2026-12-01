@@ -33,7 +33,7 @@ public record CreateProductRequest(
 
         @Size(max = 10, message = "A product can have at most 10 images")
         List<@NotBlank @Size(max = 500, message = "Image link is too long")
-        @Pattern(regexp = "^https://\\S+$", message = "Image must be an https link") String> images,
+        @Pattern(regexp = "^https?://\\S+$", message = "Image must be an http or https link") String> images,
 
         @ValidProductAttributes
         Map<String, Object> attributes,
