@@ -23,13 +23,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -328,6 +333,7 @@ class ProductServiceTest {
         // Arrange
         UUID adminId = UUID.randomUUID();
         Authentication auth = mockAuth(adminId);
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(sampleProduct));
         when(productRepository.findByIdAndStatusNot(productId, ProductStatus.DELETED))
                 .thenReturn(Optional.of(sampleProduct));
         when(productMapper.toResponse(sampleProduct)).thenReturn(mock(ProductResponse.class));
@@ -346,4 +352,49 @@ class ProductServiceTest {
         assertThat(sampleProduct.getStatus()).isEqualTo(ProductStatus.ACTIVE);
         assertThat(sampleProduct.getRemovalReason()).isNull();
     }
+
+    @ParameterizedTest
+    @EnumSource(value = ProductStatus.class, names = {"HIDDEN", "SOLD"})
+    @DisplayName("should leave hidden and sold products unchanged when removal is requested")
+    void should_rejectRemoval_when_statusIsNotActive(ProductStatus status) {
+        sampleProduct.changeStatus(status);
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(sampleProduct));
+
+        assertThatThrownBy(() -> productService.removeProduct(
+                null, productId, new RemoveProductRequest("Violates policy")))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PRODUCT_STATUS_LOCKED);
+        assertThat(sampleProduct.getStatus()).isEqualTo(status);
+    }
+
+    @Test
+    @DisplayName("should keep a reserved product active when removal is requested")
+    void should_rejectRemoval_when_productIsReserved() {
+        sampleProduct.reserveForCheckout(UUID.randomUUID(), null, Instant.now());
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(sampleProduct));
+
+        assertThatThrownBy(() -> productService.removeProduct(
+                null, productId, new RemoveProductRequest("Violates policy")))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PRODUCT_RESERVED);
+        assertThat(sampleProduct.getStatus()).isEqualTo(ProductStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("should return removed products for the moderation filter")
+    void should_listModerationProducts_when_statusIsRemoved() {
+        sampleProduct.remove(UUID.randomUUID(), "Violates policy");
+        var pageable = PageRequest.of(0, 20);
+        var mapped = mock(ProductResponse.class);
+        when(productRepository.findByStatusIn(Set.of(ProductStatus.REMOVED), pageable))
+                .thenReturn(new PageImpl<>(List.of(sampleProduct), pageable, 1));
+        when(productMapper.toResponse(sampleProduct)).thenReturn(mapped);
+
+        var result = productService.getModerationProducts(ProductStatus.REMOVED, pageable);
+
+        assertThat(result.content()).containsExactly(mapped);
+        assertThat(result.page()).isEqualTo(1);
+        assertThat(result.totalElements()).isEqualTo(1L);
+    }
+
 }

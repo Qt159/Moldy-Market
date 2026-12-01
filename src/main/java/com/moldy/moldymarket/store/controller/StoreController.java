@@ -122,4 +122,13 @@ public class StoreController {
         return ResponseEntity.ok(
                 ApiResponse.success(storeService.updateStoreStatus(id, request)));
     }
+
+    @Operation(summary = "Xem chi tiết cửa hàng dành cho quản trị viên")
+    @PreAuthorize("hasAuthority('" + PermissionConstants.USER_STORE_MANAGE + "')")
+    @GetMapping("/admin/{id}")
+    public ResponseEntity<ApiResponse<StoreResponse>> getAdminStoreById(
+            @PathVariable UUID id) {
+        return ResponseEntity.ok(
+                ApiResponse.success(storeService.getStoreById(id)));
+    }
 }

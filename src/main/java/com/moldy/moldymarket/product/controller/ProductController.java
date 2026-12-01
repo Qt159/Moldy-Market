@@ -128,5 +128,14 @@ public class ProductController {
                 return ResponseEntity.ok(ApiResponse.success(productSearchService.suggest(q)));
     }
 
+    @GetMapping("/admin")
+    @PreAuthorize("hasAuthority('" + PermissionConstants.PRODUCT_MODERATE + "')")
+    public ResponseEntity<ApiResponse<PagedResponse<ProductResponse>>> getAdminProducts(
+            @RequestParam(required = false) ProductStatus status,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC)
+            Pageable pageable) {
+        return ResponseEntity.ok(
+                ApiResponse.success(productService.getModerationProducts(status, pageable)));
+    }
 
 }

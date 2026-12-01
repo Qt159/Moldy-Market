@@ -45,6 +45,11 @@ public class ProductService {
     private final FileStorageService fileStorageService;
     private static final Set<String> SORTABLE_FIELDS = Set.of("createdAt", "price", "title");
 
+    private static final Set<ProductStatus> MODERATION_STATUSES = Set.of(
+            ProductStatus.ACTIVE, ProductStatus.HIDDEN,
+            ProductStatus.SOLD, ProductStatus.REMOVED
+    );
+
     private static final Set<ProductStatus> SELLER_SETTABLE = Set.of(
             ProductStatus.ACTIVE, ProductStatus.HIDDEN
     );
@@ -229,10 +234,18 @@ public class ProductService {
 
     @Transactional
     public ProductResponse removeProduct(Authentication authentication, UUID id, RemoveProductRequest request) {
-        Product product = findActiveOrThrow(id);
+        Product product = productRepository.findByIdForUpdate(id)
+                .filter(item -> item.getStatus() != ProductStatus.DELETED)
+                .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
+
         if (product.getStatus() == ProductStatus.REMOVED) {
             throw new AppException(ErrorCode.PRODUCT_ALREADY_REMOVED);
         }
+        if (product.getStatus() != ProductStatus.ACTIVE) {
+            throw new AppException(ErrorCode.PRODUCT_STATUS_LOCKED);
+        }
+
+        requireNotReserved(product);
         product.remove(extractUserId(authentication), request.reason());
         return withMedia(productMapper.toResponse(product));
     }
@@ -245,6 +258,22 @@ public class ProductService {
         }
         product.restore();
         return withMedia(productMapper.toResponse(product));
+    }
+
+    public PagedResponse<ProductResponse> getModerationProducts(
+            ProductStatus status, Pageable pageable
+    ) {
+        validateSort(pageable);
+
+        if (status != null && !MODERATION_STATUSES.contains(status)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        var page = productRepository.findByStatusIn(
+                status == null ? MODERATION_STATUSES : Set.of(status), pageable);
+
+        var content = page.map(productMapper::toResponse).getContent();
+        return PagedResponse.of(page, content, pageable);
     }
 
     // -- Helpers ---------------------------------
