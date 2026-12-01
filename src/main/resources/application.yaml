@@ -31,8 +31,6 @@ aws:
     region: ${AWS_REGION:ap-south-1}
     upload-expiration-minutes: 5
     download-expiration-minutes: 5
-  dynamodb:
-    notifications-table: ${AWS_DYNAMODB_NOTIFICATIONS_TABLE:notifications}
 features:
   disputes:
     enabled: ${FEATURES_DISPUTES_ENABLED:true}

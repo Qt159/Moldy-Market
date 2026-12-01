@@ -129,6 +129,7 @@ public class NotificationHandler
             JsonNode payload = objectMapper.readTree(message.getBody());
             NotificationEvent notification;
             if (payload.hasNonNull("schemaVersion")) {
+                validateVersionedPayloadShape(payload);
                 notification = objectMapper.treeToValue(payload, NotificationEvent.class);
             } else {
                 notification = readLegacyEvent(payload);
@@ -144,6 +145,27 @@ public class NotificationHandler
             ));
 
             return null;
+        }
+    }
+
+    private void validateVersionedPayloadShape(JsonNode payload) {
+        JsonNode schemaVersion = payload.get("schemaVersion");
+        if (schemaVersion == null || !schemaVersion.isIntegralNumber() || schemaVersion.intValue() != 1) {
+            throw new IllegalArgumentException("Unsupported notification schemaVersion");
+        }
+        String[] requiredTextFields = {
+                "eventId", "eventType", "notificationId", "aggregateType", "aggregateId",
+                "userId", "type", "title", "content", "createdAt"
+        };
+        for (String field : requiredTextFields) {
+            JsonNode value = payload.get(field);
+            if (value == null || !value.isTextual() || value.asText().isBlank()) {
+                throw new IllegalArgumentException("Missing required notification field: " + field);
+            }
+        }
+        JsonNode emailDeliveryEnabled = payload.get("emailDeliveryEnabled");
+        if (emailDeliveryEnabled == null || !emailDeliveryEnabled.isBoolean()) {
+            throw new IllegalArgumentException("Missing required notification field: emailDeliveryEnabled");
         }
     }
 

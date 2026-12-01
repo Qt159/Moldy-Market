@@ -5,7 +5,7 @@ spring:
     password: ${POSTGRES_PASSWORD}
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
   mail:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:1025}
@@ -43,9 +43,6 @@ aws:
     region: ${AWS_REGION:ap-south-1}
   sqs:
     notification-queue-url: ${AWS_SQS_NOTIFICATION_QUEUE_URL:}
-  dynamodb:
-    notifications-table: ${AWS_DYNAMODB_NOTIFICATIONS_TABLE:notifications}
-    endpoint: ${AWS_DYNAMODB_ENDPOINT:}
 
 brevo:
   api-key: ${BREVO_API_KEY:}

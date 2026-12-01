@@ -5,6 +5,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
+import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 
 import java.time.Instant;
@@ -70,13 +71,38 @@ public class DynamoDbService {
             return token;
 
         } catch (ConditionalCheckFailedException e) {
-            // Đang được xử lý hoặc đã SENT.
-            return null;
+            // Distinguish a completed duplicate from a live claim. A live claim
+            // must be retried: acknowledging it could lose the event if the
+            // Lambda that owns the lease dies before sending the email.
+            return completedDeliveryOrRetry(event, channel, pk, sk, e);
 
         } catch (DynamoDbException e) {
             throw new RetryableException(
                     "Cannot claim " + channel + " delivery: "
                             + event.notificationId(), e);
+        }
+    }
+
+    private String completedDeliveryOrRetry(
+            NotificationEvent event, String channel, String pk, String sk, ConditionalCheckFailedException cause) {
+        try {
+            Map<String, AttributeValue> item = client.getItem(GetItemRequest.builder()
+                    .tableName(tableName)
+                    .key(key(pk, sk))
+                    .consistentRead(true)
+                    .build()).item();
+            String status = item == null || item.isEmpty() || item.get("deliveryStatus") == null
+                    ? null : item.get("deliveryStatus").s();
+            if ("SENT".equals(status) || "PERMANENT_FAILED".equals(status)) {
+                return null;
+            }
+            throw new RetryableException("Delivery is already claimed and must be retried: "
+                    + event.notificationId(), cause);
+        } catch (RetryableException e) {
+            throw e;
+        } catch (DynamoDbException e) {
+            throw new RetryableException("Cannot inspect " + channel + " delivery: "
+                    + event.notificationId(), e);
         }
     }
 
