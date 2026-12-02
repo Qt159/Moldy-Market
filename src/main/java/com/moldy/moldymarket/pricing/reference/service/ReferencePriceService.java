@@ -5,20 +5,29 @@ import com.moldy.moldymarket.pricing.reference.dto.ReferencePriceRequest;
 import com.moldy.moldymarket.pricing.reference.dto.ReferencePriceResponse;
 import com.moldy.moldymarket.pricing.reference.mapper.ReferencePriceMapper;
 import com.moldy.moldymarket.pricing.reference.repository.ReferencePriceRepository;
+import com.moldy.moldymarket.pricing.reference.repository.ReferencePriceSpecifications;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 @Transactional
 public class ReferencePriceService {
+
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "updatedAt", "createdAt", "brand", "modelName", "referencePrice", "id");
+    private static final Sort DEFAULT_SORT = Sort.by(Sort.Direction.DESC, "updatedAt");
 
     private final ReferencePriceRepository referencePriceRepository;
     private final ReferencePriceMapper referencePriceMapper;
@@ -95,8 +104,17 @@ public class ReferencePriceService {
     // Lấy danh sách reference prices
     @Transactional(readOnly = true)
     public Page<ReferencePriceResponse> getAllReferencePrices(Pageable pageable) {
+        return getAllReferencePrices(null, null, pageable);
+    }
 
-        Page<ReferencePriceEntity> entities = referencePriceRepository.findAll(pageable);
+    @Transactional(readOnly = true)
+    public Page<ReferencePriceResponse> getAllReferencePrices(
+            String keyword, UUID categoryId, Pageable pageable) {
+        Pageable safePageable = sanitizePageable(pageable);
+        Specification<ReferencePriceEntity> spec = ReferencePriceSpecifications.keyword(keyword)
+                .and(ReferencePriceSpecifications.hasCategoryId(categoryId));
+
+        Page<ReferencePriceEntity> entities = referencePriceRepository.findAll(spec, safePageable);
         List<ReferencePriceResponse> responses = entities.getContent()
                 .stream()
                 .map(referencePriceMapper::toResponse)
@@ -104,7 +122,7 @@ public class ReferencePriceService {
 
         return new PageImpl<>(
                 responses,
-                pageable,
+                safePageable,
                 entities.getTotalElements());
     }
 
@@ -115,5 +133,16 @@ public class ReferencePriceService {
         }
 
         referencePriceRepository.deleteById(id);
+    }
+
+    private Pageable sanitizePageable(Pageable pageable) {
+        if (pageable.isUnpaged()) {
+            return pageable;
+        }
+        List<Sort.Order> validOrders = pageable.getSort().stream()
+                .filter(order -> ALLOWED_SORT_FIELDS.contains(order.getProperty()))
+                .toList();
+        Sort safeSort = validOrders.isEmpty() ? DEFAULT_SORT : Sort.by(validOrders);
+        return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), safeSort);
     }
 }

@@ -1,5 +1,6 @@
 package com.moldy.moldymarket.product.repository;
 
+import com.moldy.moldymarket.common.util.LikePatternUtils;
 import com.moldy.moldymarket.product.entity.Product;
 import com.moldy.moldymarket.product.entity.ProductCondition;
 import com.moldy.moldymarket.product.entity.ProductStatus;
@@ -13,6 +14,7 @@ import jakarta.persistence.criteria.Subquery;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.UUID;
 
 public final class ProductSpecifications {
@@ -20,8 +22,23 @@ public final class ProductSpecifications {
     private ProductSpecifications() {}
 
     public static Specification<Product> keyword(String keyword) {
-        return (root, q, cb) -> (keyword == null || keyword.isBlank())
-                ? null : cb.like(cb.lower(root.get("title")), "%" + keyword.toLowerCase() + "%");
+        return (root, q, cb) -> {
+            String pattern = LikePatternUtils.toContainsPattern(keyword);
+            return pattern == null
+                    ? null : cb.like(cb.lower(root.get("title")), pattern, LikePatternUtils.ESCAPE_CHAR);
+        };
+    }
+
+    public static Specification<Product> statusIn(Collection<ProductStatus> statuses) {
+        return (root, q, cb) -> {
+            if (statuses == null) {
+                return null;
+            }
+            if (statuses.isEmpty()) {
+                return cb.disjunction();
+            }
+            return root.get("status").in(statuses);
+        };
     }
 
     public static Specification<Product> categoryId(UUID categoryId) {

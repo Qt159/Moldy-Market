@@ -3,6 +3,7 @@ package com.moldy.moldymarket.order.service;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.response.PagedResponse;
+import com.moldy.moldymarket.common.util.LikePatternUtils;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.order.dto.response.AdminOrderDetailResponse;
 import com.moldy.moldymarket.order.dto.response.AdminOrderSummaryResponse;
@@ -11,6 +12,7 @@ import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.mapper.OrderResponseAssembler;
 import com.moldy.moldymarket.order.repository.OrderRepository;
+import com.moldy.moldymarket.order.repository.OrderSpecifications;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
 import com.moldy.moldymarket.order.entity.Order;
@@ -31,18 +33,23 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.math.BigDecimal;
 
 @Service
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class OrderService {
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     OrderRepository orderRepository;
     CurrentUser currentUser;
     OrderResponseAssembler orderResponses;
@@ -57,14 +64,52 @@ public class OrderService {
 
     @Transactional(readOnly = true)
     public PagedResponse<AdminOrderSummaryResponse> getAdminOrders(OrderStatus status, Pageable requestedPage) {
+        return getAdminOrders(status, null, null, null, requestedPage);
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<AdminOrderSummaryResponse> getAdminOrders(
+            OrderStatus status,
+            String keyword,
+            LocalDate from,
+            LocalDate to,
+            Pageable requestedPage
+    ) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "from must not be after to");
+        }
+
         var sort = Sort.by(Sort.Direction.DESC, "createdAt", "id");
         var pageable = PageRequest.of(requestedPage.getPageNumber(), requestedPage.getPageSize(), sort);
 
-        var orders = status == null
-                ? orderRepository.findAllProjectedBy(pageable)
-                : orderRepository.findAllProjectedByStatus(status, pageable);
+        String keywordPattern = LikePatternUtils.toContainsPattern(keyword);
+        Instant fromInstant = from == null ? null : from.atStartOfDay(VN_ZONE).toInstant();
+        Instant toInstant = to == null ? null : to.plusDays(1).atStartOfDay(VN_ZONE).toInstant();
 
-        return PagedResponse.of(orders, orders.getContent(), pageable);
+        if (keywordPattern == null && fromInstant == null && toInstant == null) {
+            var orders = status == null
+                    ? orderRepository.findAllProjectedBy(pageable)
+                    : orderRepository.findAllProjectedByStatus(status, pageable);
+            return PagedResponse.of(orders, orders.getContent(), pageable);
+        }
+
+        Specification<Order> spec = OrderSpecifications.hasStatus(status)
+                .and(OrderSpecifications.orderCodeContains(keywordPattern))
+                .and(OrderSpecifications.createdFrom(fromInstant))
+                .and(OrderSpecifications.createdBefore(toInstant));
+
+        var orders = orderRepository.findAll(spec, pageable);
+        var content = orders.getContent().stream()
+                .map(order -> new AdminOrderSummaryResponse(
+                        order.getId(),
+                        order.getOrderCode(),
+                        order.getStatus(),
+                        order.getTotalAmount(),
+                        order.getCreatedAt()
+                ))
+                .toList();
+
+        return PagedResponse.of(orders, content, pageable);
     }
 
     @Transactional(readOnly = true)

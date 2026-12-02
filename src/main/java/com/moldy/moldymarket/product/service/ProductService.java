@@ -9,6 +9,7 @@ import com.moldy.moldymarket.common.ratelimit.RateLimiter;
 import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
+import com.moldy.moldymarket.common.util.LikePatternUtils;
 import com.moldy.moldymarket.product.dto.*;
 import com.moldy.moldymarket.product.entity.PricingStrategy;
 import com.moldy.moldymarket.product.entity.Product;
@@ -252,7 +253,9 @@ public class ProductService {
 
     @Transactional
     public ProductResponse restoreProduct(UUID id) {
-        Product product = findActiveOrThrow(id);
+        Product product = productRepository.findByIdForUpdate(id)
+                .filter(item -> item.getStatus() != ProductStatus.DELETED)
+                .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
         if (product.getStatus() != ProductStatus.REMOVED) {
             throw new AppException(ErrorCode.PRODUCT_NOT_REMOVED);
         }
@@ -263,14 +266,25 @@ public class ProductService {
     public PagedResponse<ProductResponse> getModerationProducts(
             ProductStatus status, Pageable pageable
     ) {
+        return getModerationProducts(status, null, pageable);
+    }
+
+    public PagedResponse<ProductResponse> getModerationProducts(
+            ProductStatus status, String keyword, Pageable pageable
+    ) {
         validateSort(pageable);
 
         if (status != null && !MODERATION_STATUSES.contains(status)) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
 
-        var page = productRepository.findByStatusIn(
-                status == null ? MODERATION_STATUSES : Set.of(status), pageable);
+        Set<ProductStatus> statuses = status == null ? MODERATION_STATUSES : Set.of(status);
+        Page<Product> page = LikePatternUtils.toContainsPattern(keyword) == null
+                ? productRepository.findByStatusIn(statuses, pageable)
+                : productRepository.findAll(
+                        ProductSpecifications.statusIn(statuses)
+                                .and(ProductSpecifications.keyword(keyword)),
+                        pageable);
 
         var content = page.map(productMapper::toResponse).getContent();
         return PagedResponse.of(page, content, pageable);
