@@ -35,6 +35,26 @@ class SePayWebhookVerifierTest {
             var headers=headers(timestamp,BODY); assertUnauthorized(()->verifier.verify(BODY,headers));
         }
     }
+    @Test void acceptsOfficialApikeyAuthorizationHeaderUsingSecretKeyFallback() {
+        var headers = new HttpHeaders();
+        headers.set(HttpHeaders.AUTHORIZATION, "Apikey " + SECRET);
+        assertThatCode(() -> verifier.verify(BODY, headers)).doesNotThrowAnyException();
+    }
+    @Test void acceptsDedicatedApiKeyWhenConfigured() {
+        ReflectionTestUtils.setField(verifier, "apiKey", "dedicated-sepay-api-key");
+        var headers = new HttpHeaders();
+        headers.set(HttpHeaders.AUTHORIZATION, "Apikey dedicated-sepay-api-key");
+        assertThatCode(() -> verifier.verify(BODY, headers)).doesNotThrowAnyException();
+    }
+    @Test void rejectsInvalidApiKeyOrWrongAuthorizationScheme() {
+        var wrongKey = new HttpHeaders();
+        wrongKey.set(HttpHeaders.AUTHORIZATION, "Apikey wrong-secret");
+        assertUnauthorized(() -> verifier.verify(BODY, wrongKey));
+
+        var bearerScheme = new HttpHeaders();
+        bearerScheme.set(HttpHeaders.AUTHORIZATION, "Bearer " + SECRET);
+        assertUnauthorized(() -> verifier.verify(BODY, bearerScheme));
+    }
     private void assertUnauthorized(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         assertThatThrownBy(call).hasFieldOrPropertyWithValue("errorCode",ErrorCode.WEBHOOK_UNAUTHORIZED);
     }

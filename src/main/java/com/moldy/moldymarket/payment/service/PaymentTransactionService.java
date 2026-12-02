@@ -57,6 +57,8 @@ public class PaymentTransactionService {
         var checkoutId = code == null ? null : paymentRepository.findCheckoutGroupIdByPaymentCode(code).orElse(null);
         if(checkoutId == null){
             paymentTransaction.recordMatch(code, MatchStatus.UNMATCHED);
+            log.warn("Incoming transfer unmatched: provider={}, externalId={}, resolvedCode={}, amount={}",
+                    incomingTransfer.provider(), incomingTransfer.externalId(), code, incomingTransfer.amount());
             return;
         }
 
@@ -67,13 +69,15 @@ public class PaymentTransactionService {
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_EXISTED));
         if (payment.getMethod() != PaymentMethod.ONLINE_BANKING) {
             paymentTransaction.recordMatch(code, MatchStatus.UNMATCHED);
+            log.warn("Incoming transfer ignored for non-online payment: paymentId={}, method={}, externalId={}",
+                    payment.getId(), payment.getMethod(), incomingTransfer.externalId());
             return;
         }
 
         //check the received amount if it's equal to amount of saved payment
         if(payment.getAmount().compareTo(incomingTransfer.amount()) != 0){
             paymentTransaction.recordMatch(code, MatchStatus.AMOUNT_MISMATCH);
-            log.warn("Amount mistmatch: paymentId = {}, expected={}, received={}, externalId={}",
+            log.warn("Amount mismatch: paymentId={}, expected={}, received={}, externalId={}",
                     payment.getId(), payment.getAmount(), incomingTransfer.amount(), incomingTransfer.externalId());
             return;
         }
@@ -81,14 +85,19 @@ public class PaymentTransactionService {
         // Pending -> Successful
         Instant now = Instant.now();
         if (payment.getStatus() != PaymentStatus.PENDING) {
-            paymentTransaction.recordMatch(code, payment.getStatus() == PaymentStatus.SUCCESSFUL
-                    ? MatchStatus.DUPLICATE : MatchStatus.LATE);
+            MatchStatus status = payment.getStatus() == PaymentStatus.SUCCESSFUL
+                    ? MatchStatus.DUPLICATE : MatchStatus.LATE;
+            paymentTransaction.recordMatch(code, status);
+            log.info("Incoming transfer marked {}: paymentId={}, paymentStatus={}, externalId={}",
+                    status, payment.getId(), payment.getStatus(), incomingTransfer.externalId());
             return;
         }
         if (checkout.getStatus() != CheckoutGroupStatus.PENDING_PAYMENT
                 || checkout.getExpiredAt() == null || !now.isBefore(checkout.getExpiredAt())) {
             checkoutExpirationService.expire(checkoutId, now);
             paymentTransaction.recordMatch(code, MatchStatus.LATE);
+            log.warn("Incoming transfer marked LATE: checkoutId={}, checkoutStatus={}, expiredAt={}, externalId={}",
+                    checkoutId, checkout.getStatus(), checkout.getExpiredAt(), incomingTransfer.externalId());
             return;
         }
 
@@ -97,6 +106,8 @@ public class PaymentTransactionService {
         payment.setUpdatedAt(now);
         payment.setPaymentTransaction(paymentTransaction);
         paymentTransaction.recordMatch(code, MatchStatus.MATCHED);
+        log.info("Incoming transfer matched: paymentId={}, checkoutId={}, code={}, amount={}, externalId={}",
+                payment.getId(), checkoutId, code, payment.getAmount(), incomingTransfer.externalId());
         events.publishEvent(new PaymentCompletedEvent(
                 payment.getId(), payment.getCheckoutGroupId(), payment.getPayerId(), payment.getAmount(), now));
         //todo: late/duplicate -> refund or re-reserve for buyers
@@ -108,11 +119,23 @@ public class PaymentTransactionService {
     }
 
     private String resolveCode(IncomingTransfer incomingTransfer){
+        String fromCode = extractCode(incomingTransfer.paymentCode());
+        if (fromCode != null) {
+            return fromCode;
+        }
+        String fromContent = extractCode(incomingTransfer.content());
+        if (fromContent != null) {
+            return fromContent;
+        }
         if (incomingTransfer.paymentCode() != null && !incomingTransfer.paymentCode().isBlank()) {
             return incomingTransfer.paymentCode().trim().toUpperCase();
         }
-        if (incomingTransfer.content() == null) return null;
-        Matcher m = CODE_PATTERN.matcher(incomingTransfer.content());
+        return null;
+    }
+
+    private String extractCode(String text) {
+        if (text == null || text.isBlank()) return null;
+        Matcher m = CODE_PATTERN.matcher(text);
         return m.find() ? m.group().toUpperCase() : null;
     }
 

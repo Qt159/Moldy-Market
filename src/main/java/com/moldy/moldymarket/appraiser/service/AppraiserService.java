@@ -23,7 +23,12 @@ import com.moldy.moldymarket.common.storage.entity.StoredFile;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.enums.FileStatus;
 import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
+import com.moldy.moldymarket.role.entity.Role;
+import com.moldy.moldymarket.role.repository.RoleRepository;
+import com.moldy.moldymarket.security.RoleConstants;
 import com.moldy.moldymarket.user.entity.User;
+import com.moldy.moldymarket.userrole.entity.UserRole;
+import com.moldy.moldymarket.userrole.repository.UserRoleRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -49,6 +54,8 @@ public class AppraiserService {
     private final AppraiserHelper appraiserHelper;
     private final AppraiserMapper appraiserMapper;
     private final StoredFileRepository storedFileRepository;
+    private final RoleRepository roleRepository;
+    private final UserRoleRepository userRoleRepository;
     public AppraiserRegistrationResponse register(
             UUID userId, RegisterAppraiserRequest request) {
         log.info("Registering new appraiser for user: {}", userId);
@@ -204,6 +211,7 @@ public class AppraiserService {
                     ErrorCode.APPRAISER_STATUS_INVALID_FOR_UPDATE, e.getMessage());
         }
         appraiser = appraiserRepository.save(appraiser);
+        ensureAppraiserRoleGranted(appraiser.getUserId());
         log.info("Appraiser approved: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }
@@ -249,6 +257,7 @@ public class AppraiserService {
                     ErrorCode.APPRAISER_STATUS_INVALID_FOR_UPDATE,e.getMessage());
         }
         appraiser = appraiserRepository.save(appraiser);
+        ensureAppraiserRoleGranted(appraiser.getUserId());
         log.info("Appraiser resumed: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }
@@ -275,8 +284,20 @@ public class AppraiserService {
                     ErrorCode.APPRAISER_STATUS_INVALID_FOR_UPDATE, e.getMessage());
         }
         appraiser = appraiserRepository.save(appraiser);
+        ensureAppraiserRoleGranted(appraiser.getUserId());
         log.info("Appraiser reactivated: {}", userId);
         return appraiserMapper.toStatusResponse(appraiser);
+    }
+
+    private void ensureAppraiserRoleGranted(UUID userId) {
+        if (userRoleRepository.existsByUserIdAndRole_Name(userId, RoleConstants.APPRAISER)) {
+            return;
+        }
+        User user = appraiserHelper.getUser(userId);
+        Role appraiserRole = roleRepository.findByName(RoleConstants.APPRAISER)
+                .orElseThrow(() -> new IllegalStateException("APPRAISER role not found after seeding"));
+        userRoleRepository.save(new UserRole(user, appraiserRole, null));
+        log.info("Granted APPRAISER role to user: {}", userId);
     }
     private AppraiserProfileResponse buildProfileResponse(
             Appraiser appraiser, User user) {

@@ -94,6 +94,17 @@ class PaymentTransactionServiceTest {
         assertThatThrownBy(()->service.process(incoming(TransferType.IN,BigDecimal.TEN)))
                 .hasMessage("Confirmation failed");
     }
+    @Test void fallsBackToExtractingPaymentCodeFromContentWhenProviderCodeDoesNotMatchPattern() {
+        var transfer = new IncomingTransfer("sepay", UUID.randomUUID().toString(), Instant.now(),
+                "test-account", "test-bank", null,
+                "SEVQR chuyen khoan mm12345678 cam on", null, "SEVQR999",
+                TransferType.IN, BigDecimal.TEN, null, "{}");
+        service.process(transfer);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCESSFUL);
+        assertThat(transaction.getMatchStatus()).isEqualTo(MatchStatus.MATCHED);
+        assertThat(transaction.getPaymentCode()).isEqualTo("MM12345678");
+        verify(events).publishEvent(any(Object.class));
+    }
     private IncomingTransfer incoming(TransferType type,BigDecimal amount) {
         return new IncomingTransfer("sepay",UUID.randomUUID().toString(),Instant.now(),"test-account","test-bank",null,
                 "MM12345678",null,"MM12345678",type,amount,null,"{}");

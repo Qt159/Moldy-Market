@@ -55,6 +55,7 @@ sePay:
     name: ${SEPAY_BANK_NAME:LOCAL}
   webhook:
     secret-key: ${SEPAY_WEBHOOK_SECRET_KEY:}
+    api-key: ${SEPAY_WEBHOOK_API_KEY:}
 
 notifications:
   outbox:
