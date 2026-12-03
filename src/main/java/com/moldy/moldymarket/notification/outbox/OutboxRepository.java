@@ -26,25 +26,24 @@ public class OutboxRepository {
     public void enqueue(
             UUID id,
             NotificationEvent event,
-            String payload,
-            String aggregateType,
-            String aggregateId
+            String payload
     ) {
         jdbc.update("""
-                INSERT INTO outbox_events (
-                    id, notification_id, aggregate_type, aggregate_id, event_type,
+                INSERT INTO notification_outbox (
+                    id, event_id, notification_id, aggregate_type, aggregate_id, event_type,
                     payload, status, retry_count, next_attempt_at, created_at
                 ) VALUES (
-                    :id, :notificationId, :aggregateType, :aggregateId, :eventType,
+                    :id, :eventId, :notificationId, :aggregateType, :aggregateId, :eventType,
                     CAST(:payload AS jsonb), 'PENDING', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
                 )
-                ON CONFLICT (notification_id) DO NOTHING
+                ON CONFLICT (event_id) DO NOTHING
                 """, new MapSqlParameterSource()
                 .addValue("id", id)
+                .addValue("eventId", event.eventId())
                 .addValue("notificationId", event.notificationId())
-                .addValue("aggregateType", aggregateType)
-                .addValue("aggregateId", aggregateId)
-                .addValue("eventType", event.type().name())
+                .addValue("aggregateType", event.aggregateType())
+                .addValue("aggregateId", event.aggregateId())
+                .addValue("eventType", event.eventType())
                 .addValue("payload", payload));
     }
 
@@ -58,17 +57,19 @@ public class OutboxRepository {
         return jdbc.query("""
                 WITH candidates AS (
                     SELECT id
-                    FROM outbox_events
-                    WHERE status = 'PENDING'
-                      AND next_attempt_at <= CURRENT_TIMESTAMP
+                    FROM notification_outbox
+                    WHERE ((status = 'PENDING' AND next_attempt_at <= CURRENT_TIMESTAMP)
+                       OR (status = 'PROCESSING' AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)))
                       AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)
                     ORDER BY created_at, id
                     FOR UPDATE SKIP LOCKED
                     LIMIT :batchSize
                 )
-                UPDATE outbox_events AS o
-                SET lock_token = :claimToken,
-                    locked_until = CURRENT_TIMESTAMP + (:leaseSeconds * INTERVAL '1 second')
+                UPDATE notification_outbox AS o
+                SET status = 'PROCESSING',
+                    lock_token = :claimToken,
+                    locked_until = CURRENT_TIMESTAMP + (:leaseSeconds * INTERVAL '1 second'),
+                    updated_at = CURRENT_TIMESTAMP
                 FROM candidates
                 WHERE o.id = candidates.id
                 RETURNING o.id, o.notification_id, o.payload::text AS payload,
@@ -87,10 +88,11 @@ public class OutboxRepository {
 
     public boolean markPublished(UUID id, UUID claimToken) {
         return jdbc.update("""
-                UPDATE outbox_events
+                UPDATE notification_outbox
                 SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP,
-                    locked_until = NULL, lock_token = NULL, last_error = NULL
-                WHERE id = :id AND status = 'PENDING' AND lock_token = :claimToken
+                    locked_until = NULL, lock_token = NULL, last_error = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = :id AND status = 'PROCESSING' AND lock_token = :claimToken
                 """, new MapSqlParameterSource()
                 .addValue("id", id)
                 .addValue("claimToken", claimToken)) == 1;
@@ -108,14 +110,15 @@ public class OutboxRepository {
             error = error.substring(0, MAX_ERROR_LENGTH);
         }
         return jdbc.update("""
-                UPDATE outbox_events
+                UPDATE notification_outbox
                 SET retry_count = retry_count + 1,
                     status = CASE WHEN retry_count + 1 >= :maxRetries THEN 'FAILED' ELSE 'PENDING' END,
                     next_attempt_at = CURRENT_TIMESTAMP + (:delaySeconds * INTERVAL '1 second'),
                     last_error = :lastError,
                     locked_until = NULL,
-                    lock_token = NULL
-                WHERE id = :id AND status = 'PENDING' AND lock_token = :claimToken
+                    lock_token = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = :id AND status = 'PROCESSING' AND lock_token = :claimToken
                 """, new MapSqlParameterSource()
                 .addValue("maxRetries", maxRetries)
                 .addValue("delaySeconds", delay.toSeconds())
@@ -123,4 +126,5 @@ public class OutboxRepository {
                 .addValue("id", id)
                 .addValue("claimToken", claimToken)) == 1;
     }
+
 }

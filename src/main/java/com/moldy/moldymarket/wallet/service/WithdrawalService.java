@@ -20,7 +20,7 @@ import com.moldy.moldymarket.wallet.repository.EscrowHoldRepository;
 import com.moldy.moldymarket.wallet.repository.WalletRepository;
 import com.moldy.moldymarket.wallet.repository.WalletTransactionRepository;
 import com.moldy.moldymarket.wallet.repository.WithdrawalRepository;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -51,7 +51,7 @@ public class WithdrawalService {
     CurrentUser currentUser;
 
 
-    @Transactional
+    @Transactional(timeout = 30)
     public WithdrawalResponse requestWithdrawal(WithdrawalRequest request){
         UUID callerId = currentUser.findCurrentUser().getId();
         if (request.userId() != null && !request.userId().equals(callerId)) {
@@ -90,7 +90,7 @@ public class WithdrawalService {
                 .orElseGet(List::of);
     }
 
-    @Transactional
+    @Transactional(timeout = 30)
     public WithdrawalResponse cancelMyWithdrawal(Long withdrawalId) {
         UUID callerId = currentUser.findCurrentUser().getId();
         Wallet callerWallet = walletRepository.findByUserId(callerId)
@@ -240,7 +240,7 @@ public class WithdrawalService {
 
     //manual approval from admin
     @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
+    @Transactional(timeout = 30)
     public WithdrawalResponse approve(Long withdrawalId){
         Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
@@ -249,7 +249,7 @@ public class WithdrawalService {
         return withdrawalMapper.toWithdrawalResponse(withdrawalRepository.save(withdrawal));
     }
     @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
+    @Transactional(timeout = 30)
     public WithdrawalResponse complete(Long withdrawalId){
         Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
@@ -257,7 +257,7 @@ public class WithdrawalService {
         return withdrawalMapper.toWithdrawalResponse(doComplete(withdrawal));
     }
     @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
+    @Transactional(timeout = 30)
     public WithdrawalResponse reject(Long withdrawalId, String reason){
         Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
@@ -275,7 +275,7 @@ public class WithdrawalService {
     }
 
     @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
+    @Transactional(timeout = 30)
     public WithdrawalResponse fail(Long withdrawalId, String reason){
         Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));

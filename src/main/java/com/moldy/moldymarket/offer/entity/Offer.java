@@ -36,7 +36,7 @@ public class Offer {
     @Column(nullable = false, updatable = false)
     UUID sellerId;
 
-    @Column(nullable = false, updatable = false)
+    @Column(updatable = false)
     UUID storeId;
 
     @Column(nullable = false, updatable = false, precision = 19, scale = 2)

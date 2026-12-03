@@ -13,6 +13,7 @@ public enum NotificationType {
     ORDER_CANCELLED,
 
     // Payment / Escrow
+    PAYMENT_SUCCEEDED,
     PAYMENT_SUCCESS,
     PAYMENT_FAILED,
     PAYMENT_EXPIRED,
@@ -38,6 +39,7 @@ public enum NotificationType {
     DISPUTE_RESOLVED,
 
     // Wallet
+    WITHDRAWAL_STATUS_CHANGED,
     WITHDRAWAL_REQUESTED,
     WITHDRAWAL_SUCCESS,
     WITHDRAWAL_FAILED,
@@ -49,19 +51,4 @@ public enum NotificationType {
     ACCOUNT_LOCKED,
     ACCOUNT_UNLOCKED;
 
-    /** Whether this notification type is delivered through transactional email. */
-    public boolean sendsEmail() {
-        return switch (this) {
-            case ORDER_COMPLETED,
-                 PAYMENT_SUCCESS,
-                 PAYMENT_FAILED,
-                 ESCROW_RELEASED,
-                 ESCROW_REFUNDED,
-                 DISPUTE_OPENED,
-                 DISPUTE_RESOLVED,
-                 WITHDRAWAL_SUCCESS,
-                 WITHDRAWAL_FAILED -> true;
-            default -> false;
-        };
-    }
 }

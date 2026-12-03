@@ -15,7 +15,7 @@ import com.moldy.moldymarket.wallet.mapper.EscrowMapper;
 import com.moldy.moldymarket.wallet.repository.EscrowHoldRepository;
 import com.moldy.moldymarket.wallet.repository.WalletRepository;
 import com.moldy.moldymarket.wallet.repository.WalletTransactionRepository;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -36,7 +36,7 @@ public class EscrowService {
     EscrowMapper escrowMapper;
     ApplicationEventPublisher events;
 
-    @Transactional
+    @Transactional(timeout = 30)
     public EscrowHoldResponse hold(EscrowHoldRequest request) {
         if (request.amount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new AppException(ErrorCode.WALLET_INVALID_AMOUNT);
@@ -76,7 +76,7 @@ public class EscrowService {
         return escrowHoldRepository.save(hold);
     }
 
-    @Transactional
+    @Transactional(timeout = 30)
     public EscrowHoldResponse capture(String orderId) {
         EscrowHold hold = getHoldForUpdate(orderId);
         requireStatus(hold, EscrowStatus.HELD);
@@ -89,7 +89,7 @@ public class EscrowService {
         return escrowMapper.toEscrowHoldResponse(saved);
     }
 
-    @Transactional
+    @Transactional(timeout = 30)
     public EscrowHoldResponse release(String orderId) {
         EscrowHold hold = getHoldForUpdate(orderId);
         requireStatus(hold, EscrowStatus.HELD);
@@ -102,7 +102,7 @@ public class EscrowService {
         return escrowMapper.toEscrowHoldResponse(saved);
     }
 
-    @Transactional
+    @Transactional(timeout = 30)
     public EscrowHold openDispute(String orderId) {
         EscrowHold hold = getHoldForUpdate(orderId);
         requireStatus(hold, EscrowStatus.HELD);
@@ -113,7 +113,7 @@ public class EscrowService {
         return saved;
     }
 
-    @Transactional
+    @Transactional(timeout = 30)
     public EscrowHold resolveDispute(String orderId, DisputeOutcome outcome) {
         if (outcome == null) {
             throw new IllegalArgumentException("Dispute outcome is required");

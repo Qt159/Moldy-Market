@@ -3,6 +3,8 @@ package com.moldy.moldymarket.product.service;
 import com.moldy.moldymarket.category.service.CategoryService;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.common.storage.service.FileStorageService;
+import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.ratelimit.RateLimitPolicy;
 import com.moldy.moldymarket.common.ratelimit.RateLimiter;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
@@ -28,6 +30,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -116,6 +119,43 @@ class ProductServiceTest {
         verify(rateLimiter).check(RateLimitPolicy.PRODUCT_CREATE, sellerId.toString());
         verify(categoryService).validateProductCategory(categoryId);
         verify(productRepository).save(any(Product.class));
+    }
+
+    @Test
+    void createLinksConfirmedFileIdsAndPublicBuyerGetsTemporaryMediaUrl() {
+        UUID fileId = UUID.randomUUID();
+        Authentication seller = mockAuth(sellerId);
+        CreateProductRequest create = new CreateProductRequest(null, categoryId, "ThinkPad", "desc",
+                BigDecimal.valueOf(100000), ProductCondition.USED, PricingStrategy.SELLER_SET,
+                null, Map.of(), List.of(fileId));
+        when(productRepository.countBySellerIdAndStoreIdIsNullAndStatusIn(eq(sellerId), anySet())).thenReturn(0L);
+        when(productRepository.save(any(Product.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(productMapper.toResponse(any(Product.class))).thenAnswer(inv -> {
+            Product product = inv.getArgument(0);
+            return new ProductResponse(product.getId(), product.getSellerId(), product.getStoreId(),
+                    product.getCategoryId(), product.getTitle(), product.getDescription(), product.getPrice(),
+                    product.getCondition(), product.getStatus(), product.getPricingStrategy(), product.getImages(),
+                    product.getAttributes(), product.getCreatedAt(), null, product.getVersion(),
+                    product.getImageFileIds(), List.of());
+        });
+        productService.create(seller, create);
+        verify(fileStorageService).validateAndLinkFiles(List.of(fileId), sellerId, FilePurpose.PRODUCT_IMAGE);
+
+        sampleProduct.setImageFileIds(List.of(fileId));
+        Authentication buyer = mockAuth(UUID.randomUUID());
+        when(productRepository.findByIdAndStatusNot(productId, ProductStatus.DELETED)).thenReturn(Optional.of(sampleProduct));
+        when(productRepository.exists((Specification<com.moldy.moldymarket.product.entity.Product>) any()))
+                .thenReturn(true);
+        when(productMapper.toPublicResponse(sampleProduct)).thenReturn(new ProductResponse(productId, sellerId,
+                null, categoryId, sampleProduct.getTitle(), sampleProduct.getDescription(), sampleProduct.getPrice(),
+                sampleProduct.getCondition(), sampleProduct.getStatus(), sampleProduct.getPricingStrategy(),
+                List.of(), Map.of(), sampleProduct.getCreatedAt(), null, null, List.of(fileId), List.of()));
+        var media = new com.moldy.moldymarket.common.storage.dto.response.MediaViewResponse(
+                fileId, "VIDEO", "video/mp4", "clip.mp4", "https://signed.test/video", 300);
+        when(fileStorageService.getMediaViews(List.of(fileId))).thenReturn(List.of(media));
+
+        ProductResponse response = productService.getById(buyer, productId);
+        assertThat(response.media()).containsExactly(media);
     }
 
     @Test

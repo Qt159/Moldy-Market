@@ -6,12 +6,12 @@ import com.amazonaws.services.lambda.runtime.events.SQSBatchResponse;
 import com.amazonaws.services.lambda.runtime.events.SQSEvent;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.moldy.shared.notification.NotificationEvent;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
-import software.amazon.awssdk.services.sns.SnsClient;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,7 +22,6 @@ public class NotificationHandler
     private final ObjectMapper objectMapper;
     private final DynamoDbService dynamoDbService;
     private final BrevoEmailService emailService;
-    private final SnsService snsService;
 
     public NotificationHandler() {
         this.objectMapper = new ObjectMapper()
@@ -40,28 +39,20 @@ public class NotificationHandler
                 .credentialsProvider(credentials)
                 .build();
 
-        SnsClient snsClient = SnsClient.builder()
-                .region(region)
-                .credentialsProvider(credentials)
-                .build();
-
         this.dynamoDbService = new DynamoDbService(dynamoDbClient, requireEnvironmentVariable("DYNAMODB_TABLE_NAME"));
         this.emailService = new BrevoEmailService(objectMapper,
                 System.getenv("BREVO_API_KEY"),
                 System.getenv("BREVO_SENDER_EMAIL"),
                 System.getenv().getOrDefault("BREVO_SENDER_NAME", "Moldy Market"));
-        this.snsService = new SnsService(snsClient, objectMapper, System.getenv("SNS_TOPIC_ARN"));
     }
 
     NotificationHandler(
             ObjectMapper objectMapper,
             DynamoDbService dynamoDbService,
-            BrevoEmailService emailService,
-            SnsService snsService) {
+            BrevoEmailService emailService) {
         this.objectMapper = objectMapper;
         this.dynamoDbService = dynamoDbService;
         this.emailService = emailService;
-        this.snsService = snsService;
     }
 
     @Override
@@ -79,14 +70,8 @@ public class NotificationHandler
                     continue;
                 }
 
-                // Lưu notification history trước.
-                dynamoDbService.saveNotification(notification);
-
                 if (shouldSendEmail(notification)) {
                     processEmail(notification, context);
-                }
-                if (snsService != null && snsService.isEnabled()) {
-                    processSns(notification, context);
                 }
 
                 safeLog(context, String.format(
@@ -112,50 +97,43 @@ public class NotificationHandler
     }
 
     private void processEmail(NotificationEvent event, Context context) {
-        if (event.recipientEmail() == null || event.recipientEmail().isBlank()) {
-            safeLog(context, String.format(
-                    "[EMAIL] Skip email notificationId=%s reason=missing recipientEmail%n",
-                    event.notificationId()));
-            return;
-        }
-
         processDelivery(event, "EMAIL", () -> emailService.sendEmail(event), context);
     }
 
-    private void processSns(NotificationEvent event, Context context) {
-        processDelivery(event, "SNS", () -> snsService.publish(event), context);
-    }
-
     private void processDelivery(NotificationEvent event, String channel, Runnable send, Context context) {
-        boolean claimed = dynamoDbService.claimDelivery(event, channel);
+        String claimToken = dynamoDbService.claimDelivery(event, channel);
 
-        if (!claimed) {
+        if (claimToken == null) {
             // Đang được xử lý hoặc đã gửi thành công.
             return;
         }
 
         try {
             send.run();
-            dynamoDbService.markDeliverySent(event, channel);
+            dynamoDbService.markDeliverySent(event, channel, claimToken);
 
         } catch (PermanentDeliveryException e) {
-            dynamoDbService.markDeliveryPermanentlyFailed(event, channel, e.getMessage());
+            dynamoDbService.markDeliveryPermanentlyFailed(event, channel, claimToken, safeDeliveryError(e));
             safeLog(context, String.format(
                     "[PERMANENT] message notificationId=%s channel=%s status=%d%n",
                     event.notificationId(), channel, e.statusCode()));
 
         } catch (RuntimeException e) {
-            dynamoDbService.markDeliveryFailed(event, channel, e.getMessage());
+            dynamoDbService.markDeliveryFailed(event, channel, claimToken, safeDeliveryError(e));
             throw e;
         }
     }
 
     private NotificationEvent parseEvent(SQSEvent.SQSMessage message, Context context) {
         try {
-            NotificationEvent notification =
-                    objectMapper.readValue(
-                            message.getBody(),
-                            NotificationEvent.class);
+            JsonNode payload = objectMapper.readTree(message.getBody());
+            NotificationEvent notification;
+            if (payload.hasNonNull("schemaVersion")) {
+                validateVersionedPayloadShape(payload);
+                notification = objectMapper.treeToValue(payload, NotificationEvent.class);
+            } else {
+                notification = readLegacyEvent(payload);
+            }
 
             validateEvent(notification);
             return notification;
@@ -170,9 +148,64 @@ public class NotificationHandler
         }
     }
 
+    private void validateVersionedPayloadShape(JsonNode payload) {
+        JsonNode schemaVersion = payload.get("schemaVersion");
+        if (schemaVersion == null || !schemaVersion.isIntegralNumber() || schemaVersion.intValue() != 1) {
+            throw new IllegalArgumentException("Unsupported notification schemaVersion");
+        }
+        String[] requiredTextFields = {
+                "eventId", "eventType", "notificationId", "aggregateType", "aggregateId",
+                "userId", "type", "title", "content", "createdAt"
+        };
+        for (String field : requiredTextFields) {
+            JsonNode value = payload.get(field);
+            if (value == null || !value.isTextual() || value.asText().isBlank()) {
+                throw new IllegalArgumentException("Missing required notification field: " + field);
+            }
+        }
+        JsonNode emailDeliveryEnabled = payload.get("emailDeliveryEnabled");
+        if (emailDeliveryEnabled == null || !emailDeliveryEnabled.isBoolean()) {
+            throw new IllegalArgumentException("Missing required notification field: emailDeliveryEnabled");
+        }
+    }
+
+    private NotificationEvent readLegacyEvent(JsonNode payload) throws Exception {
+        String notificationId = text(payload, "notificationId");
+        String userId = text(payload, "userId");
+        String type = text(payload, "type");
+        com.moldy.shared.notification.NotificationType notificationType =
+                com.moldy.shared.notification.NotificationType.valueOf(type);
+        String recipientEmail = text(payload, "recipientEmail");
+        boolean emailEnabled = recipientEmail != null && !recipientEmail.isBlank() && switch (notificationType) {
+            case PAYMENT_SUCCESS, PAYMENT_SUCCEEDED, PAYMENT_FAILED, ORDER_COMPLETED,
+                    ESCROW_RELEASED, ESCROW_REFUNDED, DISPUTE_OPENED, DISPUTE_RESOLVED,
+                    WITHDRAWAL_STATUS_CHANGED, WITHDRAWAL_SUCCESS, WITHDRAWAL_FAILED -> true;
+            default -> false;
+        };
+        String referenceType = text(payload, "referenceType");
+        String referenceId = text(payload, "referenceId");
+        return new NotificationEvent(1, notificationId, type, notificationId,
+                referenceType == null ? "NOTIFICATION" : referenceType,
+                referenceId == null ? notificationId : referenceId,
+                userId, notificationType, referenceType, referenceId,
+                text(payload, "title"), text(payload, "content"),
+                objectMapper.treeToValue(payload.get("createdAt"), java.time.Instant.class),
+                recipientEmail, emailEnabled);
+    }
+
+    private String text(JsonNode payload, String name) {
+        JsonNode value = payload.get(name);
+        return value == null || value.isNull() ? null : value.asText();
+    }
+
     private void validateEvent(NotificationEvent event) {
         if (event == null
                 || event.notificationId() == null
+                || event.eventId() == null
+                || event.schemaVersion() != 1
+                || event.eventType() == null
+                || event.aggregateType() == null
+                || event.aggregateId() == null
                 || event.userId() == null
                 || event.type() == null
                 || event.title() == null
@@ -182,10 +215,21 @@ public class NotificationHandler
                     "Notification event contains missing required fields"
             );
         }
+        java.util.UUID.fromString(event.eventId());
+        java.util.UUID.fromString(event.notificationId());
+        java.util.UUID.fromString(event.userId());
+        if (event.emailDeliveryEnabled() && (event.recipientEmail() == null || event.recipientEmail().isBlank()))
+            throw new IllegalArgumentException("Email delivery requires recipientEmail");
     }
 
     private boolean shouldSendEmail(NotificationEvent event) {
-        return event.type() != null && event.type().sendsEmail();
+        return event.emailDeliveryEnabled();
+    }
+
+    private String safeDeliveryError(RuntimeException exception) {
+        if (exception instanceof PermanentDeliveryException permanent && permanent.statusCode() > 0)
+            return exception.getClass().getSimpleName() + " HTTP " + permanent.statusCode();
+        return exception.getClass().getSimpleName();
     }
 
     private static String requireEnvironmentVariable(String name) {

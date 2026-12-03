@@ -98,6 +98,30 @@ class DisputeServiceTest {
     }
 
     @Test
+    void sellerParticipantCanReadEvidenceAndOutsiderCannot() {
+        UUID fileId = UUID.randomUUID();
+        var dispute = DisputeRequest.builder().buyerId(buyerId).sellerId(sellerId).orderId(orderId)
+                .reason(DisputeReason.DAMAGED).description("Damage evidence").build();
+        dispute.setImageFileIds(List.of(fileId));
+        when(disputeRepository.findByOrderId(orderId)).thenReturn(Optional.of(dispute));
+        when(currentUser.findCurrentUser()).thenReturn(userWithId(sellerId));
+        when(disputeMapper.toDisputeResponse(dispute)).thenReturn(mock(DisputeResponse.class));
+
+        disputeService.getMyDispute(orderId);
+        verify(fileStorageService).getMediaViews(List.of(fileId));
+
+        when(currentUser.findCurrentUser()).thenReturn(userWithId(UUID.randomUUID()));
+        assertThatThrownBy(() -> disputeService.getMyDispute(orderId)).isInstanceOf(AppException.class);
+        verify(fileStorageService, times(1)).getMediaViews(List.of(fileId));
+    }
+
+    private User userWithId(UUID id) {
+        User user = new User();
+        user.setId(id);
+        return user;
+    }
+
+    @Test
     void buyerCannotOpenDisputeAfterReturnDeadline() {
         ReflectionTestUtils.setField(completedOrder, "returnDeadline", Instant.now().minus(1, ChronoUnit.DAYS));
         when(currentUser.findCurrentUser()).thenReturn(buyer);

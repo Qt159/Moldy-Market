@@ -25,6 +25,7 @@ class ApplicationProfileConfigurationTest {
                 "JWT_SECRET", "local-test-jwt-secret-with-at-least-32-bytes",
                 "ADMIN_PASSWORD", "test-only-admin-password",
                 "DB_PASSWORD", "local-db-test-password",
+                "POSTGRES_PASSWORD", "local-db-test-password",
                 "SEPAY_WEBHOOK_SECRET_KEY", "test-only-local-webhook-secret"
         ));
 
@@ -59,13 +60,14 @@ class ApplicationProfileConfigurationTest {
         variables.put("DB_URL", "jdbc:postgresql://db.example:5432/moldy?sslmode=verify-full");
         variables.put("DB_USERNAME", "test-user");
         variables.put("DB_PASSWORD", "test-password");
+        variables.put("DB_SSL_ROOT_CERT", "/etc/moldy-market/global-bundle.pem");
         variables.put("JWT_SECRET", "production-test-jwt-secret-with-at-least-32-bytes");
         variables.put("ADMIN_EMAIL", "admin@example.test");
         variables.put("ADMIN_PASSWORD", "test-only-admin-password");
         variables.put("CORS_ALLOWED_ORIGINS", "https://frontend.example.test");
         variables.put("AWS_REGION", "ap-south-1");
         variables.put("AWS_S3_BUCKET_NAME", "moldy-market-test");
-        variables.put("AWS_DYNAMODB_NOTIFICATIONS_TABLE", "notifications-test");
+        variables.put("NOTIFICATIONS_OUTBOX_ENABLED", "true");
         variables.put("BREVO_API_KEY", "test-only-brevo-key");
         variables.put("BREVO_SENDER_EMAIL", "sender@example.test");
         variables.put("SEPAY_BANK_ACCOUNT", "0000000000");
@@ -80,6 +82,8 @@ class ApplicationProfileConfigurationTest {
                 .isEqualTo("jdbc:postgresql://db.example:5432/moldy?sslmode=verify-full");
         assertThat(environment.getProperty("spring.datasource.hikari.data-source-properties.sslmode"))
                 .isEqualTo("verify-full");
+        assertThat(environment.getProperty("spring.datasource.hikari.data-source-properties.sslrootcert"))
+                .isEqualTo("/etc/moldy-market/global-bundle.pem");
         assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("none");
         assertThat(environment.getProperty("spring.jpa.open-in-view", Boolean.class)).isFalse();
         assertThat(environment.getProperty("spring.sql.init.mode")).isEqualTo("never");
@@ -91,9 +95,7 @@ class ApplicationProfileConfigurationTest {
         assertThat(environment.getProperty("spring.data.redis.host")).isEqualTo("redis.example.test");
         assertThat(environment.getProperty("aws.region")).isEqualTo("ap-south-1");
         assertThat(environment.getProperty("aws.s3.bucket-name")).isEqualTo("moldy-market-test");
-        assertThat(environment.getProperty("aws.dynamodb.notifications-table"))
-                .isEqualTo("notifications-test");
-        assertThat(environment.getProperty("notifications.outbox.enabled", Boolean.class)).isFalse();
+        assertThat(environment.getProperty("notifications.outbox.enabled", Boolean.class)).isTrue();
         assertThat(environment.getProperty("aws.sqs.notification-queue-url")).isEmpty();
         assertThat(environment.getProperty("sePay.webhook.secret-key"))
                 .isEqualTo("test-only-webhook-secret");

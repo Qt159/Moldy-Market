@@ -94,7 +94,7 @@ public class OrderService {
         return orderResponses.toResponse(order);
     }
 
-    @Transactional
+    @Transactional(timeout = 30)
     public OrderResponse confirmOrder(UUID orderId) {
         var locked = lockOrder(orderId);
         var order = locked.order();
@@ -117,7 +117,7 @@ public class OrderService {
     }
 
     @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
+    @Transactional(timeout = 30)
     public OrderResponse startShipping(UUID orderId) {
         var order = lockOrder(orderId).order();
         if (order.getStatus() == OrderStatus.SHIPPING) return orderResponses.toResponse(order);
@@ -132,7 +132,7 @@ public class OrderService {
     }
 
     @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
+    @Transactional(timeout = 30)
     public OrderResponse markDelivered(UUID orderId) {
         var locked = lockOrder(orderId);
         var order = locked.order();
@@ -151,7 +151,7 @@ public class OrderService {
         return orderResponses.toResponse(order);
     }
 
-    @Transactional
+    @Transactional(timeout = 30)
     public OrderResponse cancelOrderFromBuyer(UUID orderId) {
         var locked = lockOrder(orderId);
         var order = locked.order();

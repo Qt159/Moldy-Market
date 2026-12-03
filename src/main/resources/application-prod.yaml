@@ -10,7 +10,7 @@ spring:
   jpa:
     # Keep schema changes operator-controlled until the RDS schema is inventoried.
     hibernate:
-      ddl-auto: none
+      ddl-auto: validate
   sql:
     init:
       mode: never
@@ -56,9 +56,6 @@ aws:
     region: ${AWS_REGION}
   sqs:
     notification-queue-url: ${AWS_SQS_NOTIFICATION_QUEUE_URL:}
-  dynamodb:
-    notifications-table: ${AWS_DYNAMODB_NOTIFICATIONS_TABLE}
-    endpoint: ${AWS_DYNAMODB_ENDPOINT:}
 
 brevo:
   api-key: ${BREVO_API_KEY}
@@ -74,4 +71,13 @@ sePay:
 
 notifications:
   outbox:
-    enabled: ${NOTIFICATIONS_OUTBOX_ENABLED:false}
+    enabled: ${NOTIFICATIONS_OUTBOX_ENABLED}
+
+outbox:
+  publisher:
+    batch-size: ${OUTBOX_BATCH_SIZE:20}
+    max-retries: ${OUTBOX_MAX_RETRIES:12}
+    initial-retry-delay: ${OUTBOX_INITIAL_RETRY_DELAY:5s}
+    max-retry-delay: ${OUTBOX_MAX_RETRY_DELAY:1h}
+    claim-lease: ${OUTBOX_CLAIM_LEASE:2m}
+    interval: ${OUTBOX_INTERVAL:5s}

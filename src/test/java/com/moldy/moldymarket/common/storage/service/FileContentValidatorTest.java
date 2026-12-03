@@ -4,11 +4,28 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 
 class FileContentValidatorTest {
 
     private final FileContentValidator validator = new FileContentValidator();
+
+    @Test
+    void acceptsMp4AndWebmContainerSignaturesAndRejectsMismatches() throws Exception {
+        byte[] mp4 = new byte[12];
+        mp4[4] = 'f'; mp4[5] = 't'; mp4[6] = 'y'; mp4[7] = 'p';
+        validator.validate("video/mp4", new java.io.ByteArrayInputStream(mp4));
+
+        byte[] webm = {(byte) 0x1A, 0x45, (byte) 0xDF, (byte) 0xA3};
+        validator.validate("video/webm", new java.io.ByteArrayInputStream(webm));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> validator.validate("video/mp4",
+                new java.io.ByteArrayInputStream(webm)))
+                .isInstanceOf(FileContentValidator.InvalidFileContentException.class);
+    }
 
     @Test
     void validateAcceptsValidMp4Signature() {
@@ -56,5 +73,40 @@ class FileContentValidatorTest {
         assertThrows(
                 FileContentValidator.InvalidFileContentException.class,
                 () -> validator.validate("video/webm", new ByteArrayInputStream(fakeWebm)));
+    }
+
+    @Test
+    void acceptsDecodedJpegPngAndWebpImages() throws Exception {
+        for (String format : new String[] {"jpeg", "png", "webp"}) {
+            byte[] image = encodedImage(format);
+            assertDoesNotThrow(() -> validator.validate("image/" + format,
+                    new ByteArrayInputStream(image)), format);
+        }
+    }
+
+    @Test
+    void rejectsMimeSignatureMismatchAndCorruptWebp() throws Exception {
+        byte[] jpeg = encodedImage("jpeg");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> validator.validate("image/webp", new ByteArrayInputStream(jpeg)))
+                .isInstanceOf(FileContentValidator.InvalidFileContentException.class);
+
+        byte[] corruptWebp = new byte[] {
+                'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P', 0, 0, 0, 0
+        };
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> validator.validate("image/webp", new ByteArrayInputStream(corruptWebp)))
+                .isInstanceOf(FileContentValidator.InvalidFileContentException.class);
+    }
+
+    private byte[] encodedImage(String format) throws Exception {
+        BufferedImage image = new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, 0xff336699);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        boolean written = ImageIO.write(image, format, output);
+        image.flush();
+        org.assertj.core.api.Assertions.assertThat(written)
+                .as("ImageIO writer available for %s", format).isTrue();
+        return output.toByteArray();
     }
 }

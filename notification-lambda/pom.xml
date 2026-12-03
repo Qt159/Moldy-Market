@@ -8,7 +8,7 @@
     <artifactId>notification-lambda</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <name>notification-lambda</name>
-    <description>Lambda — SQS consumer: DynamoDB + Brevo + SNS</description>
+    <description>Lambda — SQS consumer: DynamoDB idempotency + Brevo</description>
     <packaging>jar</packaging>
 
     <properties>
@@ -54,10 +54,6 @@
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>dynamodb</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>software.amazon.awssdk</groupId>
-            <artifactId>sns</artifactId>
         </dependency>
 
         <!-- Jackson -->
