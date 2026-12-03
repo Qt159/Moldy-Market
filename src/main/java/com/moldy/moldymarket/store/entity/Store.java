@@ -35,6 +35,15 @@ public class Store {
     @Column(name = "created_at", nullable = false, updatable = false)
     Instant createdAt = Instant.now();
 
+    String blockedReason;
+    Instant blockedAt;
+    UUID blockedBy;
+
+    //true = shop will be blocked automatically when store_owner is blocked
+    @Column(nullable = false)
+    boolean blockedByOwnerLock = false;
+
+
     public Store(UUID ownerId, String name, String description, String pickupAddress) {
         this.ownerId = ownerId;
         this.name = name;
@@ -51,6 +60,21 @@ public class Store {
 
     // Admin khóa/mở khóa shop
     public void changeStatus(StoreStatus status) {
-        this.status = status;
+        if(status.equals(StoreStatus.ACTIVE)) unblock();
+        else this.status = status;
+    }
+    public void block(UUID adminId, String reason, Instant at, boolean byOwnerLock){
+        this.status = StoreStatus.BLOCKED;
+        this.blockedBy = adminId;
+        this.blockedReason = reason;
+        this.blockedAt = at;
+        this.blockedByOwnerLock = byOwnerLock;
+    }
+    public void unblock(){
+        this.status = StoreStatus.ACTIVE;
+        this.blockedBy = null;
+        this.blockedAt = null;
+        this.blockedReason = null;
+        this.blockedByOwnerLock = false;
     }
 }

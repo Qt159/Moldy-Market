@@ -69,6 +69,7 @@ public enum ErrorCode {
     CANNOT_ADD_APPRAISER_AS_STAFF("STORE_013", "Appraiser account cannot be added as a store staff", HttpStatus.BAD_REQUEST),
     STORE_STAFF_LIMIT_REACHED("STORE_014", "Store has reached the maximum staff limit (10 staff)", HttpStatus.BAD_REQUEST),
     STORE_ACCESS_DENIED("STORE_015", "You do not have access to manage this store's resources", HttpStatus.FORBIDDEN),
+    STORE_OWNER_LOCKED("STORE_016", "Store owner is locked", HttpStatus.CONFLICT),
 
     // ==================== CATEGORY ====================
 

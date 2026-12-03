@@ -17,6 +17,7 @@ import com.moldy.moldymarket.store.entity.StoreStatus;
 import com.moldy.moldymarket.store.mapper.StoreMapper;
 import com.moldy.moldymarket.store.repository.StoreRepository;
 import com.moldy.moldymarket.user.entity.User;
+import com.moldy.moldymarket.user.entity.UserStatus;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.moldymarket.userrole.entity.UserRole;
 import com.moldy.moldymarket.userrole.repository.UserRoleRepository;
@@ -27,6 +28,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -133,7 +135,17 @@ public class StoreService {
         Store store = storeRepository.findById(storeId)
                 .orElseThrow(() -> new AppException(ErrorCode.STORE_NOT_FOUND));
 
-        store.changeStatus(request.status());
+        if(request.status().equals(StoreStatus.ACTIVE)){
+            boolean ownerLocked = userRepository.findById(store.getOwnerId())
+                    .map(owner -> owner.getStatus() == UserStatus.LOCKED)
+                    .orElse(false);
+            if(ownerLocked) throw new AppException(ErrorCode.STORE_OWNER_LOCKED);
+            store.unblock();
+        }
+        else{
+            //blocked admin manually -> blockedByOwnerLock = false
+            store.block(null, null, Instant.now(), false);
+        }
 
         return storeMapper.toResponse(store);
     }
