@@ -4,9 +4,12 @@ import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.order.repository.OrderRepository;
+import com.moldy.moldymarket.order.service.OrderService;
 import com.moldy.moldymarket.role.entity.Role;
 import com.moldy.moldymarket.security.RoleConstants;
 import com.moldy.moldymarket.security.refreshToken.service.RefreshTokenService;
+import com.moldy.moldymarket.store.entity.Store;
+import com.moldy.moldymarket.store.entity.StoreStatus;
 import com.moldy.moldymarket.store.repository.StoreRepository;
 import com.moldy.moldymarket.user.dto.request.LockUserRequest;
 import com.moldy.moldymarket.user.dto.request.UnlockUserRequest;
@@ -50,6 +53,7 @@ class AdminUserServiceTest {
     @Mock private UserStatusHistoryRepository historyRepository;
     @Mock private StoreRepository storeRepository;
     @Mock private OrderRepository orderRepository;
+    @Mock private OrderService orderService;
     @Mock private RefreshTokenService refreshTokenService;
     @Mock private CurrentUser currentUser;
     @Mock private ApplicationEventPublisher eventPublisher;
@@ -80,7 +84,7 @@ class AdminUserServiceTest {
     @Test
     @DisplayName("khóa user ACTIVE: chuyển LOCKED, lưu lý do, thu hồi refresh token, ghi lịch sử, phát event")
     void lock_activeUser_success() {
-        AdminUserDetailResponse res = adminUserService.lockUser(target.getId(), new LockUserRequest("Spam đăng 50 bài giống nhau"));
+        AdminUserDetailResponse res = adminUserService.lockUser(target.getId(), new LockUserRequest("Spam đăng 50 bài giống nhau", null));
 
         assertThat(target.getStatus()).isEqualTo(UserStatus.LOCKED);
         assertThat(target.getLockReason()).isEqualTo("Spam đăng 50 bài giống nhau");
@@ -104,7 +108,7 @@ class AdminUserServiceTest {
     @Test
     @DisplayName("không được tự khóa chính mình")
     void lock_self_rejected() {
-        assertError(() -> adminUserService.lockUser(admin.getId(), new LockUserRequest("Lý do đủ mười ký tự")),
+        assertError(() -> adminUserService.lockUser(admin.getId(), new LockUserRequest("Lý do đủ mười ký tự", null)),
                 ErrorCode.CANNOT_LOCK_YOURSELF);
         assertThat(admin.getStatus()).isEqualTo(UserStatus.ACTIVE);
     }
@@ -119,7 +123,7 @@ class AdminUserServiceTest {
         when(adminRole.getUser()).thenReturn(target);
         when(userRoleRepository.findAllWithRoleByUserIdIn(anyCollection())).thenReturn(List.of(adminRole));
 
-        assertError(() -> adminUserService.lockUser(target.getId(), new LockUserRequest("Lý do đủ mười ký tự")),
+        assertError(() -> adminUserService.lockUser(target.getId(), new LockUserRequest("Lý do đủ mười ký tự", null)),
                 ErrorCode.USER_CANNOT_LOCK_ADMIN);
     }
 
@@ -127,7 +131,7 @@ class AdminUserServiceTest {
     @DisplayName("không được khóa user đang chờ xác minh OTP")
     void lock_pendingVerification_rejected() {
         target.setStatus(UserStatus.PENDING_VERIFICATION);
-        assertError(() -> adminUserService.lockUser(target.getId(), new LockUserRequest("Lý do đủ mười ký tự")),
+        assertError(() -> adminUserService.lockUser(target.getId(), new LockUserRequest("Lý do đủ mười ký tự", null)),
                 ErrorCode.USER_PENDING_VERIFICATION);
     }
 
@@ -135,7 +139,7 @@ class AdminUserServiceTest {
     @DisplayName("khóa user đã bị khóa → lỗi, không ghi lịch sử")
     void lock_alreadyLocked_rejected() {
         target.setStatus(UserStatus.LOCKED);
-        assertError(() -> adminUserService.lockUser(target.getId(), new LockUserRequest("Lý do đủ mười ký tự")),
+        assertError(() -> adminUserService.lockUser(target.getId(), new LockUserRequest("Lý do đủ mười ký tự", null)),
                 ErrorCode.USER_ALREADY_LOCKED);
         verify(historyRepository, never()).save(any());
         verify(refreshTokenService, never()).revokeAllForUser(any());
@@ -180,7 +184,102 @@ class AdminUserServiceTest {
     void lock_unknownUser_notFound() {
         UUID unknown = UUID.randomUUID();
         when(userRepository.findByIdForUpdate(unknown)).thenReturn(Optional.empty());
-        assertError(() -> adminUserService.lockUser(unknown, new LockUserRequest("Lý do đủ mười ký tự")), ErrorCode.USER_NOT_FOUND);
+        assertError(() -> adminUserService.lockUser(unknown, new LockUserRequest("Lý do đủ mười ký tự", null)), ErrorCode.USER_NOT_FOUND);
+    }
+
+    // ---------- khóa có thời hạn ----------
+
+    @Test
+    @DisplayName("khóa có thời hạn: lockedUntil = now + N ngày, KHÔNG hủy đơn chờ xác nhận")
+    void lock_timed_setsLockedUntil_keepsOrders() {
+        java.time.Instant before = java.time.Instant.now();
+        AdminUserDetailResponse res = adminUserService.lockUser(target.getId(),
+                new LockUserRequest("Spam đăng 50 bài giống nhau", 7));
+
+        assertThat(target.getLockedUntil()).isBetween(
+                before.plus(7, java.time.temporal.ChronoUnit.DAYS),
+                java.time.Instant.now().plus(7, java.time.temporal.ChronoUnit.DAYS));
+        assertThat(res.lock().lockedUntil()).isEqualTo(target.getLockedUntil());
+        verify(orderService, never()).cancelPendingConfirmedOrdersOfSeller(any(), any());
+
+        ArgumentCaptor<UserStatusHistory> history = ArgumentCaptor.forClass(UserStatusHistory.class);
+        verify(historyRepository).save(history.capture());
+        assertThat(history.getValue().getLockedUntil()).isEqualTo(target.getLockedUntil());
+    }
+
+    @Test
+    @DisplayName("khóa vĩnh viễn: lockedUntil = null, hủy đơn COD chờ xác nhận của người bán")
+    void lock_permanent_cancelsPendingConfirmationOrders() {
+        adminUserService.lockUser(target.getId(), new LockUserRequest("Bán hàng giả nhiều lần", null));
+
+        assertThat(target.getLockedUntil()).isNull();
+        verify(orderService).cancelPendingConfirmedOrdersOfSeller(target.getId(), admin.getId());
+    }
+
+    @Test
+    @DisplayName("tự mở khóa: hết hạn → ACTIVE, ghi lịch sử do hệ thống (actor null), phát event")
+    void autoUnlock_expired_unlocksAndRecordsSystemActor() {
+        target.lock(admin.getId(), "Spam", java.time.Instant.now().minusSeconds(7200),
+                java.time.Instant.now().minusSeconds(60));
+
+        boolean unlocked = adminUserService.autoUnlockIfExpired(target.getId());
+
+        assertThat(unlocked).isTrue();
+        assertThat(target.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(target.getLockedUntil()).isNull();
+        ArgumentCaptor<UserStatusHistory> history = ArgumentCaptor.forClass(UserStatusHistory.class);
+        verify(historyRepository).save(history.capture());
+        assertThat(history.getValue().getActorId()).isNull();
+        assertThat(history.getValue().getToStatus()).isEqualTo(UserStatus.ACTIVE);
+        verify(eventPublisher).publishEvent(any(UserAccountStatusChangedEvent.class));
+    }
+
+    @Test
+    @DisplayName("tự mở khóa: chưa hết hạn → giữ khóa")
+    void autoUnlock_notYetExpired_staysLocked() {
+        target.lock(admin.getId(), "Spam", java.time.Instant.now(), java.time.Instant.now().plusSeconds(3600));
+
+        assertThat(adminUserService.autoUnlockIfExpired(target.getId())).isFalse();
+        assertThat(target.getStatus()).isEqualTo(UserStatus.LOCKED);
+        verify(historyRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("tự mở khóa: khóa vĩnh viễn không bao giờ tự mở")
+    void autoUnlock_permanent_neverUnlocks() {
+        target.lock(admin.getId(), "Spam", java.time.Instant.now().minusSeconds(999999));
+
+        assertThat(adminUserService.autoUnlockIfExpired(target.getId())).isFalse();
+        assertThat(target.getStatus()).isEqualTo(UserStatus.LOCKED);
+    }
+
+    @Test
+    @DisplayName("tự mở khóa chủ shop: shop bị chặn do khóa chủ được mở lại")
+    void autoUnlock_expired_reopensAutoBlockedStore() {
+        target.lock(admin.getId(), "Spam", java.time.Instant.now().minusSeconds(7200),
+                java.time.Instant.now().minusSeconds(60));
+        Store store = new Store(target.getId(), "Shop A", null, null);
+        store.block(admin.getId(), "Chủ shop bị khóa: Spam", java.time.Instant.now(), true);
+        when(storeRepository.findByOwnerId(target.getId())).thenReturn(Optional.of(store));
+
+        adminUserService.autoUnlockIfExpired(target.getId());
+
+        assertThat(store.getStatus()).isEqualTo(StoreStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("lịch sử có dòng do hệ thống (actor null) vẫn đọc được, không NullPointerException")
+    void statusHistory_systemActor_ok() {
+        UserStatusHistory h = UserStatusHistory.builder().userId(target.getId())
+                .fromStatus(UserStatus.LOCKED).toStatus(UserStatus.ACTIVE).reason("Hết thời hạn khóa")
+                .actorId(null).createdAt(java.time.Instant.now()).build();
+        when(userRepository.findById(target.getId())).thenReturn(Optional.of(target));
+        when(historyRepository.findAllByUserIdOrderByCreatedAtDesc(target.getId())).thenReturn(List.of(h));
+
+        var result = adminUserService.getStatusHistory(target.getId());
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).actor()).isNull();
     }
 
     // ---------- helpers ----------

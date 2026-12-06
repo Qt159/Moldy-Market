@@ -10,6 +10,7 @@ import com.moldy.moldymarket.security.user.CustomUserDetails;
 import com.moldy.moldymarket.store.dto.request.CreateStoreRequest;
 import com.moldy.moldymarket.store.dto.request.UpdateStoreRequest;
 import com.moldy.moldymarket.store.dto.request.UpdateStoreStatusRequest;
+import com.moldy.moldymarket.store.dto.response.AdminStoreDetailResponse;
 import com.moldy.moldymarket.store.dto.response.PublicStoreResponse;
 import com.moldy.moldymarket.store.dto.response.StoreResponse;
 import com.moldy.moldymarket.store.entity.Store;
@@ -148,6 +149,25 @@ public class StoreService {
         }
 
         return storeMapper.toResponse(store);
+    }
+
+    @Transactional
+    public void blockStoreByOwnerLock(UUID ownerId, UUID actorId, String cleanReason){
+        Store store = storeRepository.findByOwnerId(ownerId)
+                .orElseThrow(() -> new AppException(ErrorCode.STORE_NOT_FOUND));
+
+        if(store.getStatus().equals(StoreStatus.ACTIVE)){
+            store.block(actorId, cleanReason, Instant.now(), true);
+            storeRepository.save(store);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public AdminStoreDetailResponse getStoreDetail(UUID storeId) {
+        Store store = storeRepository.findById(storeId)
+                .orElseThrow(() -> new AppException(ErrorCode.STORE_NOT_FOUND));
+
+        return storeMapper.toAdminDetailStoreResponse(store);
     }
 
 

@@ -151,6 +151,9 @@ public class DisputeService {
         var disputeRequest = disputeRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.DISPUTE_NOT_EXISTED));
 
+        if(!disputeRequest.getStatus().equals(DisputeStatus.PENDING_APPROVAL) && !disputeRequest.getStatus().equals(DisputeStatus.OPEN)){
+            throw new AppException(ErrorCode.DISPUTE_INVALID_STATE);
+        }
 
         switch (request.decision()) {
             case APPROVE -> {

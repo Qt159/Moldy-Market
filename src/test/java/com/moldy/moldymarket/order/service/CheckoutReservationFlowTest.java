@@ -14,6 +14,7 @@ import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.service.PaymentService;
 import com.moldy.moldymarket.product.entity.*;
 import com.moldy.moldymarket.product.repository.ProductRepository;
+import com.moldy.moldymarket.store.service.SellerAvailabilityGuard;
 import com.moldy.moldymarket.store.service.StoreAccessGuard;
 import com.moldy.moldymarket.user.entity.User;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,8 @@ class CheckoutReservationFlowTest {
     @Mock PaymentService paymentService;
     @Mock OrderMapper orderMapper;
     @Mock StoreAccessGuard storeAccessGuard;
+    @Mock
+    SellerAvailabilityGuard sellerAvailabilityGuard;
     @Mock ApplicationEventPublisher applicationEventPublisher;
     @Mock OfferRepository offerRepository;
     @InjectMocks CheckoutGroupService service;

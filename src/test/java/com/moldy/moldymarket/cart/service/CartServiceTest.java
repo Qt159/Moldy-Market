@@ -15,6 +15,7 @@ import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.product.entity.Product;
 import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.product.repository.ProductRepository;
+import com.moldy.moldymarket.store.service.SellerAvailabilityGuard;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.moldymarket.store.service.StoreAccessGuard;
@@ -59,6 +60,9 @@ class CartServiceTest {
 
     @Mock
     private StoreAccessGuard storeAccessGuard;
+
+    @Mock
+    private SellerAvailabilityGuard sellerAvailabilityGuard;
 
     @InjectMocks
     private CartService cartService;

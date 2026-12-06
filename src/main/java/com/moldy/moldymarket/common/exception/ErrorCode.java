@@ -47,6 +47,7 @@ public enum ErrorCode {
     USER_PENDING_VERIFICATION("USER_007", "User is pending verification", HttpStatus.CONFLICT),
     USER_NOT_LOCKED("USER_008", "User is not locked", HttpStatus.CONFLICT),
     USER_STATUS_TRANSITION_INVALID("USER_009", "User transition is invalid", HttpStatus.BAD_REQUEST),
+    SELLER_UNAVAILABLE("USER_010", "Seller is unavailable", HttpStatus.CONFLICT),
 
     // ==================== ROLE ====================
 

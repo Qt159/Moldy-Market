@@ -26,6 +26,7 @@ import com.moldy.moldymarket.payment.service.PaymentService;
 import com.moldy.moldymarket.product.entity.Product;
 import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.product.repository.ProductRepository;
+import com.moldy.moldymarket.store.service.SellerAvailabilityGuard;
 import com.moldy.moldymarket.store.service.StoreAccessGuard;
 import com.moldy.moldymarket.voucher.model.Voucher;
 import com.moldy.moldymarket.voucher.model.VoucherIssuer;
@@ -55,10 +56,10 @@ public class CheckoutGroupService {
     OrderRepository orderRepository;
     ProductRepository productRepository;
     CurrentUser currentUser;
-    CheckoutMapper checkoutMapper;
     PaymentService paymentService;
     OrderMapper orderMapper;
     StoreAccessGuard storeAccessGuard;
+    SellerAvailabilityGuard sellerAvailabilityGuard;
     ApplicationEventPublisher applicationEventPublisher;
     VoucherService voucherService;
     OfferRepository offerRepository;
@@ -100,6 +101,8 @@ public class CheckoutGroupService {
             if (product.getStatus() != ProductStatus.ACTIVE) {
                 throw new AppException(ErrorCode.PRODUCT_NOT_ACTIVE);
             }
+
+            sellerAvailabilityGuard.assertAvailable(product);
 
             if (product.isReservedAt(now)) {
                 throw new AppException(ErrorCode.PRODUCT_RESERVED);

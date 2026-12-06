@@ -34,20 +34,22 @@ public class UserStatusHistory {
     String reason;
 
     //actor is admin
-    @Column(nullable = false)
     UUID actorId;
 
     @Column(nullable = false, updatable = false)
     Instant createdAt;
 
+    Instant lockedUntil;
+
     @Builder
     private UserStatusHistory(UUID userId, UserStatus fromStatus, UserStatus toStatus,
-                              String reason, UUID actorId, Instant createdAt) {
+                              String reason, UUID actorId, Instant createdAt, Instant lockedUntil) {
         this.userId = userId;
         this.fromStatus = fromStatus;
         this.toStatus = toStatus;
         this.reason = reason;
         this.actorId = actorId;
         this.createdAt = createdAt;
+        this.lockedUntil = lockedUntil;
     }
 }

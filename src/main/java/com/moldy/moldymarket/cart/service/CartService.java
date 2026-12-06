@@ -14,6 +14,7 @@ import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.product.entity.Product;
 import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.product.repository.ProductRepository;
+import com.moldy.moldymarket.store.service.SellerAvailabilityGuard;
 import com.moldy.moldymarket.store.service.StoreAccessGuard;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import lombok.AccessLevel;
@@ -38,6 +39,7 @@ public class CartService {
     ProductRepository productRepository;
     UserRepository userRepository;
     StoreAccessGuard storeAccessGuard;
+    SellerAvailabilityGuard sellerAvailabilityGuard;
 
     // Lấy giỏ hàng ACTIVE của user, không tồn tại, tạo giỏ hàng mới
     @Transactional
@@ -75,6 +77,8 @@ public class CartService {
         if (product.getStatus() != ProductStatus.ACTIVE) {
             throw new AppException(ErrorCode.PRODUCT_NOT_ACTIVE);
         }
+
+        sellerAvailabilityGuard.assertAvailable(product);
 
         boolean isSeller = product.getSellerId().equals(userId);
         boolean isStoreMember = product.getStoreId() != null

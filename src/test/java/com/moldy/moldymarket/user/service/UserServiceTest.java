@@ -8,6 +8,7 @@ import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.enums.FileStatus;
 import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
 import com.moldy.moldymarket.role.entity.Role;
+import com.moldy.moldymarket.security.refreshToken.service.RefreshTokenService;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
 import com.moldy.moldymarket.user.dto.request.ChangePasswordRequest;
 import com.moldy.moldymarket.user.dto.request.UpdateProfileRequest;
@@ -62,6 +63,9 @@ class UserServiceTest {
 
     @Mock
     private StoredFileRepository storedFileRepository;
+
+    @Mock
+    private RefreshTokenService refreshTokenService;
 
     @InjectMocks
     private UserService userService;
@@ -257,6 +261,7 @@ class UserServiceTest {
         // Assert
         assertThat(sampleUser.getPasswordHash()).isEqualTo("hashedNewPassword");
         verify(userRepository).save(sampleUser);
+        verify(refreshTokenService).revokeAllForUser(sampleUser);
     }
 
     @Test

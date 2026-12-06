@@ -5,5 +5,6 @@ import java.time.Instant;
 public record LockInfo(
         String reason,
         Instant lockedAt,
+        Instant lockedUntil,
         ActorRef lockedBy)
 {}

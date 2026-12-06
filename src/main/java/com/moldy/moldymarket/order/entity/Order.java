@@ -20,7 +20,8 @@ import java.util.UUID;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Table(name = "orders", indexes = {
         @Index(name = "idx_orders_seller_created_at", columnList = "seller_id, created_at"),
-        @Index(name = "idx_orders_seller_status_completed_at", columnList = "seller_id, order_status, completed_at")
+        @Index(name = "idx_orders_seller_status_completed_at", columnList = "seller_id, order_status, completed_at"),
+        @Index(name = "idx_orders_status_created_at", columnList = "order_status, created_at")
 })
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class Order {

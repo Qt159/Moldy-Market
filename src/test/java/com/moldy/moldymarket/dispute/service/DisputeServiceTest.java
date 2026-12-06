@@ -154,6 +154,25 @@ class DisputeServiceTest {
     }
 
     @Test
+    void adminCannotReviewAnAlreadyReviewedDisputeAndNothingIsRefundedTwice() {
+        var dispute = DisputeRequest.builder()
+                .buyerId(buyerId).sellerId(sellerId).orderId(orderId)
+                .reason(DisputeReason.WRONG_ITEM).description("Wrong color").build();
+        ReflectionTestUtils.setField(dispute, "id", disputeId);
+        dispute.reject(adminId, "Matches listing");
+
+        when(currentUser.findCurrentUser()).thenReturn(admin);
+        when(disputeRepository.findById(disputeId)).thenReturn(Optional.of(dispute));
+
+        var request = new ReviewDisputeRequest(DisputeDecision.APPROVE, "Changed my mind");
+        assertThatThrownBy(() -> disputeService.giveDecisionForDispute(disputeId, request))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.DISPUTE_INVALID_STATE);
+        verify(orderService, never()).refundDisputeOrder(any());
+        verify(walletService, never()).creditDisputeRefund(any(), any(), any(), any());
+    }
+
+    @Test
     void adminCanApproveOpenDisputeRefundOrderAndCreditBuyerWallet() {
         var dispute = DisputeRequest.builder()
                 .buyerId(buyerId).sellerId(sellerId).orderId(orderId)

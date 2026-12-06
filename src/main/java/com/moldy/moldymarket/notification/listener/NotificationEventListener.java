@@ -7,6 +7,7 @@ import com.moldy.moldymarket.notification.outbox.OutboxService;
 import com.moldy.moldymarket.notification.service.NotificationService;
 import com.moldy.moldymarket.order.event.OrderCreatedEvent;
 import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
+import com.moldy.moldymarket.user.event.UserAccountStatusChangedEvent;
 import com.moldy.moldymarket.wallet.event.WithdrawalChangedEvent;
 import com.moldy.shared.notification.NotificationEvent;
 import java.util.List;
@@ -39,6 +40,9 @@ public class NotificationEventListener {
 
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)
     public void onWithdrawalChanged(WithdrawalChangedEvent event) { persist(factory.from(event)); }
+
+    @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)
+    public void onAccountStatusChanged(UserAccountStatusChangedEvent event) { persist(factory.from(event)); }
 
     private void persist(List<NotificationEvent> events) {
         for (NotificationEvent event : events) notificationService.create(event);

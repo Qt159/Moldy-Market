@@ -19,6 +19,7 @@ import com.moldy.moldymarket.product.entity.Product;
 import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.product.repository.ProductRepository;
 import com.moldy.moldymarket.security.PermissionConstants;
+import com.moldy.moldymarket.store.service.SellerAvailabilityGuard;
 import com.moldy.moldymarket.store.service.StoreAccessGuard;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.repository.UserRepository;
@@ -51,6 +52,7 @@ public class OfferService {
     OfferMapper offerMapper;
     ApplicationEventPublisher applicationEventPublisher;
     StoreAccessGuard storeAccessGuard;
+    SellerAvailabilityGuard sellerAvailabilityGuard;
     UserRepository userRepository;
     FileStorageService fileStorageService;
 
@@ -87,6 +89,7 @@ public class OfferService {
         var product = productRepository.findById(request.productId())
                 .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
         if(!product.getStatus().equals(ProductStatus.ACTIVE)) throw new AppException(ErrorCode.PRODUCT_NOT_ACTIVE);
+        sellerAvailabilityGuard.assertAvailable(product);
         if(!product.isAllowOffer()) throw new AppException(ErrorCode.OFFER_NOT_ALLOWED);
         if (user.getId().equals(product.getSellerId())
                 || (product.getStoreId() != null && storeAccessGuard.isStoreMember(product.getStoreId(), user.getId()))) {
@@ -508,6 +511,7 @@ public class OfferService {
         if (!product.getStatus().equals(ProductStatus.ACTIVE)) {
             throw new AppException(ErrorCode.PRODUCT_NOT_ACTIVE);
         }
+        sellerAvailabilityGuard.assertAvailable(product);
 
         if (!product.isAllowOffer()) {
             throw new AppException(ErrorCode.OFFER_NOT_ALLOWED);

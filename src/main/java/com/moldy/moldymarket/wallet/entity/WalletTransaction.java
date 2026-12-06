@@ -49,6 +49,7 @@ public class WalletTransaction {
     @Column(length = 255)
     String description;
 
+    @Builder.Default
     @Column(name = "created_at", updatable = false)
     Instant createdAt = Instant.now();
 

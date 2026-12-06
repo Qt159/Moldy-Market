@@ -205,6 +205,46 @@ public class OrderService {
         return orderResponses.toResponse(order);
     }
 
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional
+    public int cancelPendingConfirmedOrdersOfSeller(UUID sellerUserId, UUID actorId) {
+        int cancelledCount = 0;
+        for(UUID orderId : orderRepository.findPendingConfirmedIdsOfSeller(sellerUserId)){
+            var locked = lockOrder(orderId);
+            var order = locked.order();
+
+            if(order.getStatus() != OrderStatus.PENDING_CONFIRMED
+                    || locked.payment().getMethod() == PaymentMethod.ONLINE_BANKING
+                    || locked.payment().getStatus() != PaymentStatus.PENDING
+                    || locked.checkout().getStatus() != CheckoutGroupStatus.PAY_ON_DELIVERY){
+                continue;
+            }
+            Instant now = Instant.now();
+            for (UUID productId : productIds(List.of(order))) {
+                productRepository.findByIdForUpdate(productId)
+                        .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND))
+                        .releaseReservationFor(locked.checkout().getId(), now);
+
+            }
+            OrderStatus oldStatus = order.getStatus();
+            order.setStatus(OrderStatus.CANCELLED);
+            order.setCancelledAt(now);
+            order.setUpdatedAt(now);
+            applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
+                    order.getId(), order.getBuyerId(), order.getSellerId(), actorId,
+                    oldStatus, OrderStatus.CANCELLED));
+            CheckoutGroupStatus previousGroupStatus = locked.checkout().getStatus();
+            updateCodGroup(locked.checkout(), locked.payment(), now);
+            if (previousGroupStatus != CheckoutGroupStatus.CANCELLED
+                    && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED
+                    && locked.checkout().getVoucherId() != null) {
+                voucherService.restoreConsumed(locked.checkout().getVoucherId());
+            }
+            cancelledCount++;
+        }
+        return cancelledCount;
+    }
+
     @Transactional
     public OrderResponse confirmReceivedByBuyer(UUID orderId) {
         var locked = lockOrder(orderId);

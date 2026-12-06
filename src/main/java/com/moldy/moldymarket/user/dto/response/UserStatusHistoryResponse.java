@@ -11,6 +11,7 @@ public record UserStatusHistoryResponse(
         UserStatus toStatus,
         String reason,
         ActorRef actor,
-        Instant createdAt
+        Instant createdAt,
+        Instant lockedUntil
 ) {
 }

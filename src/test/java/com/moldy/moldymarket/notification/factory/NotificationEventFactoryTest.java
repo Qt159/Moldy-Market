@@ -5,6 +5,8 @@ import com.moldy.moldymarket.dispute.event.DisputeStatusChangedEvent;
 import com.moldy.moldymarket.dispute.enums.DisputeStatus;
 import com.moldy.moldymarket.order.event.OrderCreatedEvent;
 import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
+import com.moldy.moldymarket.user.entity.UserStatus;
+import com.moldy.moldymarket.user.event.UserAccountStatusChangedEvent;
 import com.moldy.moldymarket.wallet.enums.WithdrawalStatus;
 import com.moldy.moldymarket.wallet.event.WithdrawalChangedEvent;
 import com.moldy.moldymarket.user.repository.UserRepository;
@@ -90,5 +92,27 @@ class NotificationEventFactoryTest {
                 DisputeStatus.APPROVED, Instant.parse("2026-02-01T00:00:00Z"))).get(0);
         assertThat(reopened.eventId()).isNotEqualTo(first.eventId());
         assertThat(reopened.notificationId()).isNotEqualTo(first.notificationId());
+    }
+
+    @Test void accountLockMessageStatesTheEndOfATimedLockOrThatItIsPermanent() {
+        UUID user = UUID.randomUUID();
+        Instant until = Instant.parse("2026-12-10T03:00:00Z");
+        var timed = factory.from(new UserAccountStatusChangedEvent(UUID.randomUUID(), user, UserStatus.LOCKED,
+        "Spam", Instant.now(), until)).get(0);
+        assertThat(timed.type()).isEqualTo(NotificationType.ACCOUNT_LOCKED);
+        assertThat(timed.userId()).isEqualTo(user.toString());
+        assertThat(timed.content()).contains("tự động mở lại vào 10:00 10/12/2026");
+        var permanent = factory.from(new UserAccountStatusChangedEvent(UUID.randomUUID(), user, UserStatus.LOCKED,
+        "Spam", Instant.now(), null)).get(0);
+        assertThat(permanent.content()).contains("cho đến khi quản trị viên mở lại");
+    }
+
+    @Test void accountUnlockProducesAnUnlockNotificationAndIgnoresOtherStatuses() {
+        UUID user = UUID.randomUUID();
+        assertThat(factory.from(new UserAccountStatusChangedEvent(UUID.randomUUID(), user, UserStatus.ACTIVE,
+        null, Instant.now(), null))).singleElement()
+               .satisfies(event -> assertThat(event.type()).isEqualTo(NotificationType.ACCOUNT_UNLOCKED));
+                assertThat(factory.from(new UserAccountStatusChangedEvent(UUID.randomUUID(), user,
+                        UserStatus.PENDING_VERIFICATION, null, Instant.now(), null))).isEmpty();
     }
 }

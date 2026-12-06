@@ -89,7 +89,7 @@ public class PermissionInitializer {
             ),
 
             RoleConstants.ADMIN, List.of(
-                    ADMIN_PORTAL_ACCESS, CATEGORY_MANAGE, USER_STORE_MANAGE,
+                    PROFILE_MANAGE, ADMIN_PORTAL_ACCESS, CATEGORY_MANAGE, USER_STORE_MANAGE,
                     APPRAISER_APPROVE, VOUCHER_SYSTEM_MANAGE, DISPUTE_ADJUDICATE,
                     LEGIT_POINTS_MANAGE, ANALYTICS_SYSTEM_VIEW, PRODUCT_MODERATE
             )

@@ -16,6 +16,7 @@ public record AdminUserSummaryResponse(
         List<String> roles,
         Instant createdAt,
         Instant lockedAt,
+        Instant lockedUntil,
         boolean canLock,
         boolean canUnlock
 ) {

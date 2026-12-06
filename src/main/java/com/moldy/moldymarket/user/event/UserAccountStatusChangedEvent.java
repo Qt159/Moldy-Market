@@ -10,6 +10,10 @@ public record UserAccountStatusChangedEvent(
         UUID userId,
         UserStatus newStatus,
         String reason,
-        Instant changedAt
+        Instant changedAt,
+        Instant lockedUntil
 ) {
+    public UserAccountStatusChangedEvent(UUID historyId, UUID userId, UserStatus newStatus,  String reason, Instant changedAt) {
+        this(historyId, userId, newStatus, reason, changedAt, null);
+    }
 }

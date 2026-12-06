@@ -72,6 +72,47 @@ class OrderLifecycleTest {
         assertThat(order.getConfirmedAt()).isNotNull();
         verifyNoInteractions(carts);
     }
+    @Test
+    void lockingSellerCancelsTheirPendingConfirmationCodOrdersAndReleasesTheHold() {
+        var adminId = UUID.randomUUID();
+        when(orders.findPendingConfirmedIdsOfSeller(ownerId)).thenReturn(List.of(orderId));
+
+        int n = service.cancelPendingConfirmedOrdersOfSeller(ownerId, adminId);
+
+        assertThat(n).isEqualTo(1);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(product.getReservedCheckoutId()).isNull();
+        assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.CANCELLED);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        verify(applicationEventPublisher).publishEvent(new OrderStatusChangedEvent(
+                orderId,
+                buyerId,
+                order.getSellerId(),
+                adminId,
+                OrderStatus.PENDING_CONFIRMED,
+                OrderStatus.CANCELLED));
+    }
+
+    @Test
+    void lockingSellerKeepsOrdersAlreadyConfirmed() {
+        order.setStatus(OrderStatus.CONFIRMED);
+        when(orders.findPendingConfirmedIdsOfSeller(ownerId)).thenReturn(List.of(orderId));
+
+        int n = service.cancelPendingConfirmedOrdersOfSeller(ownerId, UUID.randomUUID());
+
+        assertThat(n).isZero();
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+        verifyNoInteractions(applicationEventPublisher);
+    }
+
+    @Test
+    void lockingSellerNeverCancelsOnlineBankingOrders() {
+        payment.setMethod(PaymentMethod.ONLINE_BANKING);
+        when(orders.findPendingConfirmedIdsOfSeller(ownerId)).thenReturn(List.of(orderId));
+
+        assertThat(service.cancelPendingConfirmedOrdersOfSeller(ownerId, UUID.randomUUID())).isZero();
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
+    }
     @Test void listingStaffCannotConfirmInsteadOfTheStoreOwner() {
         user.setId(order.getSellerId());
         when(stores.findById(storeId)).thenReturn(Optional.of(new Store(ownerId,"Store","","")));

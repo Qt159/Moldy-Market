@@ -18,6 +18,7 @@ import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.product.repository.ProductRepository;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
 import com.moldy.moldymarket.security.PermissionConstants;
+import com.moldy.moldymarket.store.service.SellerAvailabilityGuard;
 import com.moldy.moldymarket.store.service.StoreAccessGuard;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.repository.UserRepository;
@@ -64,6 +65,9 @@ class OfferServiceTest {
 
     @Mock
     private StoreAccessGuard storeAccessGuard;
+
+    @Mock
+    private SellerAvailabilityGuard sellerAvailabilityGuard;
 
     @Mock
     private UserRepository userRepository;

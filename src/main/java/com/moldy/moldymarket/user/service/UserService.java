@@ -7,6 +7,7 @@ import com.moldy.moldymarket.common.storage.entity.StoredFile;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.enums.FileStatus;
 import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
+import com.moldy.moldymarket.security.refreshToken.service.RefreshTokenService;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
 import com.moldy.moldymarket.user.dto.request.ChangePasswordRequest;
 import com.moldy.moldymarket.user.dto.request.LockUserRequest;
@@ -44,6 +45,7 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final UserMapper userMapper;
     private final StoredFileRepository storedFileRepository;
+    private final RefreshTokenService refreshTokenService;
 
     // Lấy thông tin user đang login
     @Transactional
@@ -125,6 +127,8 @@ public class UserService {
 
         user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
         userRepository.save(user);
+
+        refreshTokenService.revokeAllForUser(user);
     }
 
     // Admin: xem user

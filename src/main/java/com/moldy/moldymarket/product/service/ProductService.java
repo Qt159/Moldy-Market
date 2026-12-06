@@ -247,6 +247,11 @@ public class ProductService {
         return withMedia(productMapper.toResponse(product));
     }
 
+//    @Transactional(readOnly = true)
+//    public PagedResponse<ProductResponse> getAdminProducts(ProductStatus status, String keyword, Pageable pageable){
+//
+//    }
+
     // -- Helpers ---------------------------------
 
     private boolean isOwnerSide(Authentication authentication, Product product) {

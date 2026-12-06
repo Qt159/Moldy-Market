@@ -8,6 +8,7 @@ import com.moldy.moldymarket.security.PermissionConstants;
 import com.moldy.moldymarket.store.dto.request.CreateStoreRequest;
 import com.moldy.moldymarket.store.dto.request.UpdateStoreRequest;
 import com.moldy.moldymarket.store.dto.request.UpdateStoreStatusRequest;
+import com.moldy.moldymarket.store.dto.response.AdminStoreDetailResponse;
 import com.moldy.moldymarket.store.dto.response.PublicStoreResponse;
 import com.moldy.moldymarket.store.dto.response.StoreResponse;
 import com.moldy.moldymarket.store.service.StoreService;
@@ -121,5 +122,15 @@ public class StoreController {
             @Valid @RequestBody UpdateStoreStatusRequest request) {
         return ResponseEntity.ok(
                 ApiResponse.success(storeService.updateStoreStatus(id, request)));
+    }
+
+    @GetMapping("/admin/{storeId}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AdminStoreDetailResponse>> getStoreDetail(
+            @PathVariable UUID storeId
+    ) {
+        return ResponseEntity.ok(
+                ApiResponse.success(storeService.getStoreDetail(storeId))
+        );
     }
 }

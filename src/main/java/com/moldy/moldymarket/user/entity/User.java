@@ -70,6 +70,7 @@ public class User {
     Instant lockedAt;
     String lockReason;
     UUID lockedBy;
+    Instant lockedUntil;
 
 
     @PrePersist
@@ -136,18 +137,28 @@ public class User {
         this.status = status;
     }
 
+    //lock permanently
     public void lock(UUID adminId, String reason, Instant at){
-        if(!this.status.equals(UserStatus.ACTIVE)) throw new AppException(ErrorCode.USER_NOT_FOUND);
+        lock(adminId, reason, at, null);
+    }
+    public void lock(UUID adminId, String reason, Instant at, Instant until){
+        if(!this.status.equals(UserStatus.ACTIVE)) throw new AppException(ErrorCode.USER_STATUS_TRANSITION_INVALID);
         this.status = UserStatus.LOCKED;
-        this.lockReason = reason;
         this.lockedBy = adminId;
+        this.lockReason = reason;
         this.lockedAt = at;
+        this.lockedUntil = until;
     }
     public void unlock(){
         this.status = UserStatus.ACTIVE;
         this.lockReason = null;
         this.lockedBy = null;
         this.lockedAt = null;
+        this.lockedUntil = null;
+    }
+
+    public boolean isLockExpired(Instant now){
+        return this.status == UserStatus.LOCKED && this.lockedUntil != null && this.lockedUntil.isBefore(now);
     }
 
 }

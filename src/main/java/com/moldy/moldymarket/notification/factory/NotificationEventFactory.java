@@ -6,12 +6,16 @@ import com.moldy.moldymarket.dispute.enums.DisputeStatus;
 import com.moldy.moldymarket.order.event.OrderCreatedEvent;
 import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
 import com.moldy.moldymarket.user.entity.User;
+import com.moldy.moldymarket.user.entity.UserStatus;
+import com.moldy.moldymarket.user.event.UserAccountStatusChangedEvent;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.moldymarket.wallet.event.WithdrawalChangedEvent;
 import com.moldy.shared.notification.NotificationEvent;
 import com.moldy.shared.notification.NotificationType;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -20,6 +24,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class NotificationEventFactory {
     private final UserRepository users;
+
+    private static final DateTimeFormatter VN_TIME =
+            DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy").withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
     public NotificationEventFactory(UserRepository users) {
         this.users = users;
@@ -65,6 +72,29 @@ public class NotificationEventFactory {
         return List.of(create(event.userId(), "WithdrawalChanged", NotificationType.WITHDRAWAL_STATUS_CHANGED, "WITHDRAWAL",
                 event.withdrawalId().toString(), event.withdrawalId() + ":" + event.status(), true,
                 "Cập nhật yêu cầu rút tiền", "Trạng thái yêu cầu rút tiền: " + event.status() + "."));
+    }
+
+    public List<NotificationEvent> from(UserAccountStatusChangedEvent event) {
+        if (event == null || event.userId() == null || event.historyId() == null || event.newStatus() == null) return List.of();
+        boolean locked = event.newStatus() == UserStatus.LOCKED;
+        if (!locked && event.newStatus() != UserStatus.ACTIVE) return List.of();
+        String content;
+        if (locked) {
+            String duration = event.lockedUntil() == null
+                    ? "Tài khoản bị khóa cho đến khi quản trị viên mở lại."
+                    : "Tài khoản sẽ tự động mở lại vào " + VN_TIME.format(event.lockedUntil()) + ".";
+            content = "Lý do: " + event.reason() + ". " + duration
+                    + " Nếu bạn cho rằng đây là nhầm lẫn, vui lòng liên hệ bộ phận hỗ trợ.";
+
+
+        }
+        else {
+            content = "Bạn có thể đăng nhập và sử dụng Moldy Market bình thường.";
+        }
+        return List.of(create(event.userId(), "UserAccountStatusChanged",
+                locked ? NotificationType.ACCOUNT_LOCKED : NotificationType.ACCOUNT_UNLOCKED,
+                "USER", event.userId().toString(), event.historyId().toString(), true,
+                locked ? "Tài khoản của bạn đã bị khóa" : "Tài khoản của bạn đã được mở khóa", content));
     }
 
     private NotificationEvent create(UUID recipient, String eventType, NotificationType type, String referenceType,
