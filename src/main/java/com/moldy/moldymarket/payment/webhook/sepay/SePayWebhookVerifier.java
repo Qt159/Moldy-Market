@@ -50,9 +50,7 @@ public class SePayWebhookVerifier {
     }
 
     private void verifyApiKey(String authorization) {
-        String expected = !isBlank(apiKey)
-                ? apiKey.trim()
-                : (!isBlank(hmacSecret) ? hmacSecret.trim() : "");
+        String expected = isBlank(apiKey) ? "" : apiKey.trim();
         if (expected.isEmpty()) {
             log.warn("SePay webhook rejected: Authorization header present but webhook key is not configured");
             throw unauthorized();

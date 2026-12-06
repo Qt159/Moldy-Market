@@ -7,10 +7,11 @@ import com.moldy.moldymarket.analytics.buyer.repository.BuyerAnalyticsRepository
 import com.moldy.moldymarket.product.entity.Product;
 import com.moldy.moldymarket.product.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.product.repository.ProductSpecifications;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.UUID;
@@ -25,8 +26,10 @@ public class BuyerAnalyticsService {
 
     public ProductPriceHistoryResponse getProductPriceHistory(UUID productId) {
 
-        Product product = productRepository.findById(productId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        Product product = productRepository.findOne(ProductSpecifications.hasId(productId)
+                        .and(ProductSpecifications.statusActive())
+                        .and(ProductSpecifications.sellerAndStoreVisible()))
+                .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
 
         List<ProductPriceHistoryResponse.PriceHistoryItem> history = analyticsRepository
                         .findByProductIdOrderByChangedAtAsc(productId)

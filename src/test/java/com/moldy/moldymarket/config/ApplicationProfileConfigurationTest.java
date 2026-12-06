@@ -37,13 +37,15 @@ class ApplicationProfileConfigurationTest {
         assertThat(environment.getProperty("spring.mail.host")).isEqualTo("localhost");
         assertThat(environment.getProperty("spring.mail.port", Integer.class)).isEqualTo(1025);
         assertThat(environment.getProperty("security.jwt.access-token-expiration", Long.class))
-                .isEqualTo(60_000L);
+                .isEqualTo(900_000L);
         assertThat(environment.getProperty("aws.region")).isEqualTo("ap-south-1");
         assertThat(environment.getProperty("aws.s3.bucket-name")).isEqualTo("moldy-market-local");
         assertThat(environment.getProperty("aws.s3.region")).isEqualTo("ap-south-1");
         assertThat(environment.getProperty("springdoc.swagger-ui.enabled", Boolean.class)).isTrue();
         assertThat(environment.getProperty("springdoc.api-docs.enabled", Boolean.class)).isTrue();
-        assertThat(environment.getProperty("app.cors.allowed-origins")).isEqualTo("http://localhost:5173");
+        assertThat(environment.getProperty("app.cors.allowed-origins").split(","))
+                .containsExactlyInAnyOrder("http://localhost:5173", "http://127.0.0.1:5173",
+                        "http://localhost:5174", "http://127.0.0.1:5174");
         assertThat(environment.getProperty("app.rate-limit.store")).isEqualTo("memory");
         assertThat(environment.getProperty("notifications.outbox.enabled", Boolean.class)).isFalse();
         assertThat(environment.getProperty("aws.sqs.notification-queue-url")).isEmpty();

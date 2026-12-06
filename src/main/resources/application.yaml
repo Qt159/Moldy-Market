@@ -15,14 +15,14 @@ spring:
       mail.smtp.timeout: 5000
       mail.smtp.writetimeout: 5000
   profiles:
-    active: local
+    default: prod
 
 server:
   port: ${SERVER_PORT:8080}
 
 security:
   jwt:
-    access-token-expiration: ${JWT_ACCESS_TOKEN_EXPIRATION:60000}
+    access-token-expiration: ${JWT_ACCESS_TOKEN_EXPIRATION:900000}
     refresh-token-expiration: ${JWT_REFRESH_TOKEN_EXPIRATION:2592000000}
 
 aws:

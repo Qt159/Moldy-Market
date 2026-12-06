@@ -8,6 +8,10 @@ import com.moldy.moldymarket.review.dto.StoreReviewResponse;
 import com.moldy.moldymarket.review.service.StoreReviewService;
 import com.moldy.moldymarket.security.PermissionConstants;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -45,9 +49,13 @@ public class StoreReviewController {
 
     @GetMapping("/stores/{storeId}")
     public ResponseEntity<ApiResponse<StoreRatingSummaryResponse>> getStoreReviews(
-            @PathVariable UUID storeId
+            @PathVariable UUID storeId,
+            @RequestParam(required = false) @Min(1) @Max(5) Integer rating,
+            @RequestParam(defaultValue = "false") boolean withComment,
+            @PageableDefault(size = 20) Pageable pageable
     ) {
-        return ResponseEntity.ok(ApiResponse.success(reviewService.getStoreReviews(storeId)));
+        return ResponseEntity.ok(ApiResponse.success(
+                reviewService.getStoreReviews(storeId, rating, withComment, pageable)));
     }
 
     @PostMapping("/{reviewId}/reply")

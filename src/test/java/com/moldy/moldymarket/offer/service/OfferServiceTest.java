@@ -471,7 +471,7 @@ class OfferServiceTest {
     void createOffer_shouldReject_whenCallerIsStoreMember() {
         when(currentUser.findCurrentUser()).thenReturn(buyer);
         when(buyer.getId()).thenReturn(buyerId);
-        when(productRepository.findById(productId)).thenReturn(Optional.of(product));
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(product));
         when(product.getStatus()).thenReturn(ProductStatus.ACTIVE);
         when(product.isAllowOffer()).thenReturn(true);
         when(product.getSellerId()).thenReturn(sellerId);
@@ -639,7 +639,7 @@ class OfferServiceTest {
     // =========================================================
 
     private void prepareActiveProduct() {
-        when(productRepository.findById(productId))
+        when(productRepository.findByIdForUpdate(productId))
                 .thenReturn(Optional.of(product));
 
         when(product.getId()).thenReturn(productId);
@@ -650,7 +650,7 @@ class OfferServiceTest {
         when(product.getPrice()).thenReturn(originalPrice);
     }
     private void prepareProductFound() {
-        when(productRepository.findById(productId))
+        when(productRepository.findByIdForUpdate(productId))
                 .thenReturn(Optional.of(product));
 
         when(product.getStatus())
@@ -663,7 +663,7 @@ class OfferServiceTest {
                 .thenReturn(sellerId);
     }
     private void prepareProductForPriceValidation() {
-        when(productRepository.findById(productId))
+        when(productRepository.findByIdForUpdate(productId))
                 .thenReturn(Optional.of(product));
 
         when(product.getStatus())
@@ -679,7 +679,7 @@ class OfferServiceTest {
                 .thenReturn(originalPrice);
     }
     private void prepareProductForOfferLimitCheck() {
-        when(productRepository.findById(productId))
+        when(productRepository.findByIdForUpdate(productId))
                 .thenReturn(Optional.of(product));
 
         when(product.getId()).thenReturn(productId);

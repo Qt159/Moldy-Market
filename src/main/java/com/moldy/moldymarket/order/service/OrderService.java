@@ -1,5 +1,8 @@
 package com.moldy.moldymarket.order.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditEntry.Action;
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.response.PagedResponse;
@@ -8,6 +11,7 @@ import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.order.dto.response.AdminOrderDetailResponse;
 import com.moldy.moldymarket.order.dto.response.AdminOrderSummaryResponse;
 import com.moldy.moldymarket.order.dto.response.OrderResponse;
+import com.moldy.moldymarket.offer.repository.OfferRepository;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.mapper.OrderResponseAssembler;
@@ -22,10 +26,10 @@ import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
 import com.moldy.moldymarket.product.repository.ProductRepository;
-import com.moldy.moldymarket.store.repository.StoreRepository;
+import com.moldy.moldymarket.store.service.StoreAccessGuard;
+import com.moldy.moldymarket.security.PermissionConstants;
 import com.moldy.moldymarket.cart.service.CartService;
 import com.moldy.moldymarket.voucher.service.VoucherService;
-import com.moldy.moldymarket.wallet.service.WalletService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -40,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 import java.time.Instant;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.math.BigDecimal;
@@ -48,7 +53,9 @@ import java.math.BigDecimal;
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class OrderService {
+    private final AdminAuditService audit;
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final Duration AUTO_COMPLETION_DELAY = Duration.ofHours(72);
 
     OrderRepository orderRepository;
     CurrentUser currentUser;
@@ -56,11 +63,12 @@ public class OrderService {
     CheckoutGroupRepository checkoutGroupRepository;
     PaymentRepository paymentRepository;
     ProductRepository productRepository;
-    StoreRepository storeRepository;
+    StoreAccessGuard storeAccessGuard;
+    OfferRepository offerRepository;
     CartService cartService;
     ApplicationEventPublisher applicationEventPublisher;
     VoucherService voucherService;
-    WalletService walletService;
+    OrderFundsService orderFundsService;
 
     @Transactional(readOnly = true)
     public PagedResponse<AdminOrderSummaryResponse> getAdminOrders(OrderStatus status, Pageable requestedPage) {
@@ -154,14 +162,11 @@ public class OrderService {
                     .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND))
                     .completeReservationFor(locked.checkout().getId(), now);
         }
-        OrderStatus oldStatus = order.getStatus();
-        order.confirmReceived();
         order.setPaidAt(now);
+        orderFundsService.recordCollectedPayment(order);
         updateCodGroup(locked.checkout(), locked.payment(), now);
         cartService.removePurchasedItems(order.getBuyerId(), ids);
-        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
-                order.getId(), order.getBuyerId(), order.getSellerId(), null,
-                oldStatus, order.getStatus()));
+        audit.record(Action.ORDER_COD_COLLECT, orderId, OrderStatus.DELIVERED, OrderStatus.DELIVERED);
         return orderResponses.toResponse(order);
     }
 
@@ -172,8 +177,7 @@ public class OrderService {
         UUID userId = currentUser.findCurrentUser().getId();
         boolean isOwner = order.getStoreId() == null
                 ? order.getSellerId().equals(userId)
-                : storeRepository.findById(order.getStoreId())
-                .map(store -> store.getOwnerId().equals(userId)).orElse(false);
+                : storeAccessGuard.hasStorePermission(order.getStoreId(), userId, PermissionConstants.ORDER_PROCESS);
         if (!isOwner) throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
         if (locked.payment().getMethod() != PaymentMethod.COD) throw invalidState();
         if (order.getStatus() == OrderStatus.CONFIRMED) return orderResponses.toResponse(order);
@@ -205,17 +209,13 @@ public class OrderService {
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(timeout = 30)
     public OrderResponse markDelivered(UUID orderId) {
-        var locked = lockOrder(orderId);
-        var order = locked.order();
+        var order = lockOrder(orderId).order();
         if (order.getStatus() == OrderStatus.DELIVERED || order.getStatus() == OrderStatus.COMPLETED)
             return orderResponses.toResponse(order);
         if (order.getStatus() != OrderStatus.SHIPPING) throw invalidState();
         OrderStatus oldStatus = order.getStatus();
         order.setStatus(OrderStatus.DELIVERED);
         order.setDeliveredAt(Instant.now());
-        if (locked.payment().getMethod() == PaymentMethod.ONLINE_BANKING) {
-            order.confirmReceived();
-        }
         applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
                 order.getId(), order.getBuyerId(), order.getSellerId(), null,
                 oldStatus, order.getStatus()));
@@ -243,11 +243,14 @@ public class OrderService {
                 throw invalidState();
             cancelled = List.of(order);
         }
-        for (UUID productId : productIds(cancelled)) {
+        List<UUID> cancelledProductIds = productIds(cancelled);
+        for (UUID productId : cancelledProductIds) {
             productRepository.findByIdForUpdate(productId)
                     .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND))
                     .releaseReservationFor(locked.checkout().getId(), now);
         }
+        offerRepository.findAllByCheckoutGroupIdAndProductIdIn(locked.checkout().getId(), cancelledProductIds)
+                .forEach(offer -> offer.unlinkCheckoutGroup(locked.checkout().getId(), now));
         for (Order item : cancelled) {
             OrderStatus oldStatus = item.getStatus();
             item.setStatus(OrderStatus.CANCELLED);
@@ -263,6 +266,7 @@ public class OrderService {
             locked.payment().setUpdatedAt(now);
             if (locked.checkout().getVoucherId() != null) {
                 voucherService.releaseReservation(locked.checkout().getVoucherId());
+                voucherService.releaseRedemption(locked.checkout().getId());
             }
         } else {
             CheckoutGroupStatus previousGroupStatus = locked.checkout().getStatus();
@@ -271,6 +275,7 @@ public class OrderService {
                     && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED
                     && locked.checkout().getVoucherId() != null) {
                 voucherService.restoreConsumed(locked.checkout().getVoucherId());
+                voucherService.releaseRedemption(locked.checkout().getId());
             }
         }
         return orderResponses.toResponse(order);
@@ -289,43 +294,48 @@ public class OrderService {
             throw new AppException(ErrorCode.ORDER_NOT_DELIVERED);
         }
 
-        Instant now = Instant.now();
-        OrderStatus oldStatus = order.getStatus();
+        if (!hasConfirmedPayment(locked)) throw invalidState();
+        completeDeliveredOrder(order, order.getBuyerId());
+        return orderResponses.toResponse(order);
+    }
 
-        if (order.getPaidAt() == null) {
-            var ids = productIds(List.of(order));
-            for (UUID productId : ids) {
-                productRepository.findByIdForUpdate(productId)
-                        .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND))
-                        .completeReservationFor(locked.checkout().getId(), now);
-            }
-            order.setPaidAt(now);
-            if (locked.payment().getMethod() == PaymentMethod.COD) {
-                updateCodGroup(locked.checkout(), locked.payment(), now);
-            }
-            cartService.removePurchasedItems(order.getBuyerId(), ids);
-        }
+    @Transactional(readOnly = true)
+    public List<UUID> findOrdersDueForAutomaticCompletion(Instant now) {
+        return orderRepository.findDeliveredOrderIdsReadyForCompletion(
+                OrderStatus.DELIVERED, now.minus(AUTO_COMPLETION_DELAY));
+    }
 
+    @Transactional
+    public void autoCompleteDeliveredOrder(UUID orderId, Instant now) {
+        var locked = lockOrder(orderId);
+        var order = locked.order();
+        if (order.getStatus() != OrderStatus.DELIVERED || !hasConfirmedPayment(locked)) return;
+
+        Instant cutoff = now.minus(AUTO_COMPLETION_DELAY);
+        if (order.getDeliveredAt() == null || order.getDeliveredAt().isAfter(cutoff)
+                || order.getPaidAt().isAfter(cutoff)) return;
+
+        completeDeliveredOrder(order, null);
+    }
+
+    private boolean hasConfirmedPayment(LockedOrder locked) {
+        return locked.order().getPaidAt() != null
+                && (locked.payment().getMethod() == PaymentMethod.COD
+                || (locked.payment().getMethod() == PaymentMethod.ONLINE_BANKING
+                && locked.payment().getStatus() == PaymentStatus.SUCCESSFUL));
+    }
+
+    private void completeDeliveredOrder(Order order, UUID actorId) {
         order.confirmReceived();
-        order.setUpdatedAt(now);
-
-        walletService.creditSellerPayout(
-                order.getSellerId(),
-                order.getId(),
-                order.getOrderCode(),
-                order.getTotalAmount()
-        );
-
+        order.setUpdatedAt(order.getCompletedAt());
         applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
                 order.getId(),
                 order.getBuyerId(),
                 order.getSellerId(),
-                order.getBuyerId(),
-                oldStatus,
+                actorId,
+                OrderStatus.DELIVERED,
                 OrderStatus.COMPLETED
         ));
-
-        return orderResponses.toResponse(order);
     }
 
     private LockedOrder lockOrder(UUID orderId) {
@@ -364,18 +374,6 @@ public class OrderService {
             payment.setStatus(PaymentStatus.SUCCESSFUL);
             payment.setPaidAt(payable.stream().map(Order::getPaidAt).max(Instant::compareTo).orElseThrow());
         }
-    }
-
-    @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
-    public void completeDisputeOrder(UUID orderId) {
-        if (orderRepository.revertDisputed(orderId, Instant.now()) != 1) throw invalidState();
-    }
-
-    @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
-    public void refundDisputeOrder(UUID orderId) {
-        if (orderRepository.markRefunded(orderId, Instant.now()) != 1) throw invalidState();
     }
 
     private AppException invalidState() { return new AppException(ErrorCode.INVALID_ORDER_STATE); }

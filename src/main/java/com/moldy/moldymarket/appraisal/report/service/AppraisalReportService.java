@@ -12,15 +12,22 @@ import com.moldy.moldymarket.appraisal.report.mapper.AppraisalReportMapper;
 import com.moldy.moldymarket.appraisal.report.repository.AppraisalReportRepository;
 import com.moldy.moldymarket.appraisal.request.entity.AppraisalRequest;
 import com.moldy.moldymarket.appraisal.request.repository.AppraisalRequestRepository;
+import com.moldy.moldymarket.appraisal.request.service.AppraisalRequestService;
+import com.moldy.moldymarket.appraiser.repository.AppraiserRepository;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
+import com.moldy.moldymarket.product.entity.Product;
+import com.moldy.moldymarket.product.entity.ProductStatus;
+import com.moldy.moldymarket.product.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -37,6 +44,9 @@ public class AppraisalReportService {
     private final AppraisalReportMapper reportMapper;
     private final ApplicationEventPublisher events;
     private final FileStorageService fileStorageService;
+    private final ProductRepository productRepository;
+    private final AppraisalRequestService requestService;
+    private final AppraiserRepository appraiserRepository;
 
     
     @Transactional
@@ -51,6 +61,19 @@ public class AppraisalReportService {
         validateAssignmentInProgress(assignment);
         validateRejectionLimit(assignment);
 
+        AppraisalRequest request = requestRepository.findByIdForUpdate(assignment.getAppraisalRequestId())
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND, "Appraisal request not found"));
+        Product pendingListing = productRepository.findByIdForUpdate(request.getListingId())
+                .filter(product -> product.getStatus() == ProductStatus.PENDING_APPRAISAL)
+                .orElse(null);
+        if (pendingListing != null && !requestRepository.canAppraise(request.getId(), appraiserId)) {
+            throw new AccessDeniedException("The appraiser cannot appraise this listing");
+        }
+        if (pendingListing != null && (dto.assessedValue().compareTo(BigDecimal.valueOf(1_000_000_000L)) > 0
+                || dto.assessedValue().stripTrailingZeros().scale() > 2)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "The proposed price must be valid for a listing");
+        }
+
         if (dto.mediaFileIds() != null && !dto.mediaFileIds().isEmpty()
                 && ((dto.imageUrls() != null && !dto.imageUrls().isEmpty())
                 || (dto.documentUrls() != null && !dto.documentUrls().isEmpty()))) {
@@ -62,7 +85,7 @@ public class AppraisalReportService {
         if (reportRepository.existsByAssignmentIdAndStatus(
                 assignmentId,
                 AppraisalReportStatus.SUBMITTED)) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "A submitted report is awaiting seller review");
         }
 
@@ -89,7 +112,7 @@ public class AppraisalReportService {
     // Seller đồng ý report.
     @Transactional
     public AppraisalReportResponse accept(UUID reportId, UUID sellerId) {
-        AppraisalReport report = findReportById(reportId);
+        AppraisalReport report = findReportForUpdate(reportId);
 
         AppraisalAssignment assignment = findAssignmentForUpdate(report.getAssignmentId());
 
@@ -100,10 +123,16 @@ public class AppraisalReportService {
         report.accept();
         assignment.complete();
 
-        AppraisalRequest request = requestRepository
-                .findById(assignment.getAppraisalRequestId())
-                .orElseThrow(() -> new IllegalStateException(
-                        "Appraisal request not found"));
+        AppraisalRequest request = findRequestForUpdate(assignment);
+        Product listing = findPendingListing(request);
+        if (listing != null) {
+            if (!requestRepository.canAppraise(request.getId(), report.getAppraiserId())) {
+                throw new AppException(ErrorCode.DATA_CONFLICT, "The appraiser is no longer eligible for this listing");
+            }
+            UUID profileId = appraiserRepository.findByUserId(report.getAppraiserId())
+                    .orElseThrow(() -> new AppException(ErrorCode.APPRAISER_NOT_FOUND)).getId();
+            listing.publishAfterAppraisal(report.getAssessedValue(), profileId);
+        }
 
         request.complete();
 
@@ -113,7 +142,7 @@ public class AppraisalReportService {
     //Seller reject
     @Transactional
     public AppraisalReportResponse reject(UUID reportId, UUID sellerId, String rejectionReason) {
-        AppraisalReport report = findReportById(reportId);
+        AppraisalReport report = findReportForUpdate(reportId);
 
         AppraisalAssignment assignment =findAssignmentForUpdate(report.getAssignmentId());
 
@@ -124,6 +153,12 @@ public class AppraisalReportService {
 
         report.reject(rejectionReason);
         assignment.incrementRejectionCount();
+        AppraisalRequest request = findRequestForUpdate(assignment);
+        Product listing = findPendingListing(request);
+        if (listing != null) {
+            assignment.cancel();
+            requestService.requeueAfterRejection(request, listing);
+        }
 
         return withMedia(reportMapper.toResponse(report), report);
     }
@@ -154,64 +189,79 @@ public class AppraisalReportService {
 
     private AppraisalAssignment findAssignmentForUpdate(UUID assignmentId) {
         return assignmentRepository.findByIdForUpdate(assignmentId)
-                .orElseThrow(() -> new IllegalStateException(
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
                         "Appraisal assignment not found"));
     }
 
     private AppraisalAssignment findAssignmentById(UUID assignmentId) {
         return assignmentRepository.findById(assignmentId)
-                .orElseThrow(() -> new IllegalStateException(
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
                         "Appraisal assignment not found"));
     }
 
     private AppraisalReport findReportById(UUID reportId) {
         return reportRepository.findById(reportId)
-                .orElseThrow(() -> new IllegalStateException(
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
                         "Appraisal report not found"));
+    }
+
+    private AppraisalReport findReportForUpdate(UUID reportId) {
+        return reportRepository.findByIdForUpdate(reportId)
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    private AppraisalRequest findRequestForUpdate(AppraisalAssignment assignment) {
+        return requestRepository.findByIdForUpdate(assignment.getAppraisalRequestId())
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    private Product findPendingListing(AppraisalRequest request) {
+        return productRepository.findByIdForUpdate(request.getListingId())
+                .filter(product -> product.getStatus() == ProductStatus.PENDING_APPRAISAL)
+                .orElse(null);
     }
 
     private void validateAppraiser(
             AppraisalAssignment assignment, UUID appraiserId) {
         if (!assignment.getAppraiserId().equals(appraiserId)) {
-            throw new IllegalStateException(
+            throw new AccessDeniedException(
                     "You are not the assigned appraiser");
         }
     }
 
     private void validateSeller(AppraisalAssignment assignment, UUID sellerId) {
-        if (!assignment.getSellerId().equals(sellerId)) {
-            throw new IllegalStateException(
+        if (!requestService.isSellerSide(assignment.getAppraisalRequestId(), sellerId)) {
+            throw new AccessDeniedException(
                     "You are not the owner of this assignment");
         }
     }
 
     private void validateParticipant(AppraisalAssignment assignment, UUID userId) {
-        boolean isSeller = assignment.getSellerId().equals(userId);
         boolean isAppraiser = assignment.getAppraiserId().equals(userId);
 
-        if (!isSeller && !isAppraiser) {
-            throw new IllegalStateException(
+        if (!isAppraiser && !requestService.isSellerSide(assignment.getAppraisalRequestId(), userId)) {
+            throw new AccessDeniedException(
                     "You are not allowed to access this report");
         }
     }
 
     private void validateAssignmentInProgress(AppraisalAssignment assignment) {
         if (assignment.getStatus() != AppraisalAssignmentStatus.IN_PROGRESS) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Assignment must be in progress");
         }
     }
 
     private void validateSubmittedReport(AppraisalReport report) {
         if (report.getStatus() != AppraisalReportStatus.SUBMITTED) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Only submitted reports can be reviewed");
         }
     }
 
     private void validateRejectionLimit(AppraisalAssignment assignment) {
         if (assignment.getRejectionCount() >= MAX_REJECTIONS) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "The maximum number of report rejections has been reached");
         }
     }

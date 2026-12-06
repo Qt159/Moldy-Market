@@ -1,5 +1,8 @@
 package com.moldy.moldymarket.user.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditEntry.Action;
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.response.PagedResponse;
@@ -62,6 +65,7 @@ public class AdminUserService {
     OrderRepository orderRepository;
     RefreshTokenService refreshTokenService;
     ApplicationEventPublisher applicationEventPublisher;
+    AdminAuditService audit;
 
     @Transactional(readOnly = true)
     public PagedResponse<AdminUserSummaryResponse> searchUsers(AdminUserFilter filter, Pageable pageable){
@@ -133,6 +137,7 @@ public class AdminUserService {
         //recall refresh so that users can not extend the session anymore
         refreshTokenService.revokeAllForUser(targetUser);
         recordAndPublish(targetUser.getId(), UserStatus.ACTIVE, UserStatus.LOCKED, cleanReason, actor.getId(), now);
+        audit.record(actor.getId(), Action.USER_LOCK, userId, UserStatus.ACTIVE, UserStatus.LOCKED);
         return toDetail(targetUser, roles, actor.getId());
     }
 
@@ -153,8 +158,10 @@ public class AdminUserService {
         targetUser.unlock();
         userRepository.save(targetUser);
 
-        String cleanNote = (request.note() == null || request.note().isBlank()) ? null : request.note().trim();
+        String cleanNote = (request == null || request.note() == null || request.note().isBlank())
+                ? null : request.note().trim();
         recordAndPublish(targetUser.getId(), UserStatus.LOCKED, UserStatus.ACTIVE, cleanNote, actor.getId(), now);
+        audit.record(actor.getId(), Action.USER_UNLOCK, userId, UserStatus.LOCKED, UserStatus.ACTIVE);
         return toDetail(targetUser, loadRoles(List.of(userId)).getOrDefault(userId, List.of()), actor.getId());
     }
 

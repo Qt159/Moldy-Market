@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.appraisal.application.service;
 
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.appraisal.application.dto.request.CreateApplicationDto;
 import com.moldy.moldymarket.appraisal.application.dto.response.AppraiserApplicationResponse;
 import com.moldy.moldymarket.appraisal.application.entity.AppraiserApplication;
@@ -8,6 +10,7 @@ import com.moldy.moldymarket.appraisal.application.mapper.AppraiserApplicationMa
 import com.moldy.moldymarket.appraisal.application.repository.AppraiserApplicationRepository;
 import com.moldy.moldymarket.appraisal.request.entity.AppraisalRequest;
 import com.moldy.moldymarket.appraisal.request.repository.AppraisalRequestRepository;
+import com.moldy.moldymarket.appraisal.request.service.AppraisalRequestService;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -27,29 +30,32 @@ public class AppraiserApplicationService {
     private final AppraiserApplicationRepository applicationRepository;
     private final AppraisalRequestRepository requestRepository;
     private final AppraiserApplicationMapper applicationMapper;
+    private final AppraisalRequestService requestService;
 
     
     @Transactional
     public AppraiserApplicationResponse apply(UUID requestId, UUID appraiserId, CreateApplicationDto dto) {
-        AppraisalRequest request = findRequestById(requestId);
+        AppraisalRequest request = requestRepository.findByIdForUpdate(requestId)
+                .orElseThrow(() -> new EntityNotFoundException("Appraisal request not found: " + requestId));
 
         if (!request.isOpen()) {
-            throw new IllegalStateException("This appraisal request is no longer open");
+            throw new AppException(ErrorCode.DATA_CONFLICT, "This appraisal request is no longer open");
         }
 
         if (request.getDeadline() != null
                 && !request.getDeadline().isAfter(Instant.now())) {
-            throw new IllegalStateException("This appraisal request has expired");
+            throw new AppException(ErrorCode.DATA_CONFLICT, "This appraisal request has expired");
         }
 
         
-        if (request.isSeller(appraiserId)) {
-            throw new IllegalStateException("You cannot apply to your own appraisal request");
+        if (!requestRepository.canAppraise(requestId, appraiserId)) {
+            throw new AccessDeniedException("You cannot appraise this listing");
         }
+        requestService.requireApplicationWorkflow(request);
 
         // tránh duplicate applications
         if (applicationRepository.existsByAppraisalRequestIdAndAppraiserId(requestId, appraiserId)) {
-            throw new IllegalStateException("You have already applied for this request");
+            throw new AppException(ErrorCode.DATA_CONFLICT, "You have already applied for this request");
         }
 
         AppraiserApplication application = applicationMapper.toEntity(dto, requestId, appraiserId);
@@ -106,7 +112,7 @@ public class AppraiserApplicationService {
                         "Application not found: " + applicationId));
 
         if (application.getStatus() != AppraiserApplicationStatus.PENDING) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Only pending applications can be withdrawn");
         }
 

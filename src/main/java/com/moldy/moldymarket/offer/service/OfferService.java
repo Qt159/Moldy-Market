@@ -84,7 +84,7 @@ public class OfferService {
         BigDecimal price = request.price();
 
         validateOfferPrice(price);
-        var product = productRepository.findById(request.productId())
+        var product = productRepository.findByIdForUpdate(request.productId())
                 .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
         if(!product.getStatus().equals(ProductStatus.ACTIVE)) throw new AppException(ErrorCode.PRODUCT_NOT_ACTIVE);
         if(!product.isAllowOffer()) throw new AppException(ErrorCode.OFFER_NOT_ALLOWED);

@@ -16,6 +16,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+
+import static com.moldy.moldymarket.config.PaginationConfig.validateSort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -37,7 +39,7 @@ public class AdminAppraiserController {
             @RequestParam(required = false) AppraiserStatus status,
             @PageableDefault(size = 20) Pageable pageable) {
 
-        return ApiResponse.success("Appraisers retrieved successfully", appraiserService.getAppraisers(status, pageable));
+        return ApiResponse.success("Appraisers retrieved successfully", appraiserService.getAppraisers(status, validateSort(pageable, "id", "createdAt")));
     }
 
     @GetMapping("/pending")
@@ -45,7 +47,7 @@ public class AdminAppraiserController {
     public ApiResponse<Page<AppraiserProfileResponse>> getPendingAppraisers(
             @PageableDefault(size = 20) Pageable pageable) {
 
-        return ApiResponse.success("Pending appraisers retrieved successfully", appraiserService.getPendingAppraisers(pageable));
+        return ApiResponse.success("Pending appraisers retrieved successfully", appraiserService.getPendingAppraisers(validateSort(pageable, "id", "createdAt")));
     }
 
     @GetMapping("/{appraiserId}")

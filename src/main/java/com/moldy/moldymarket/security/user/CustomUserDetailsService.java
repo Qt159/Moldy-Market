@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.security.user;
 
+import com.moldy.moldymarket.store.entity.StoreStatus;
+
 import com.moldy.moldymarket.permission.entity.GrantType;
 import com.moldy.moldymarket.permission.repository.RolePermissionRepository;
 import com.moldy.moldymarket.role.entity.Role;
@@ -93,6 +95,7 @@ public class CustomUserDetailsService implements UserDetailsService {
 
         // 4. Nếu user là Store Staff, nạp thêm các quyền được ủy quyền từ gian hàng
         storeStaffRepository.findByUserId(user.getId())
+                .filter(staff -> staff.getStore().getStatus() == StoreStatus.ACTIVE)
                 .ifPresent(staff -> {
                     List<SimpleGrantedAuthority> delegatedAuthorities = staff.getPermissions()
                             .stream()

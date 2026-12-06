@@ -16,8 +16,8 @@ import com.moldy.moldymarket.dispute.mapper.DisputeMapper;
 import com.moldy.moldymarket.dispute.repository.DisputeRepository;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.repository.OrderRepository;
-import com.moldy.moldymarket.order.service.OrderService;
-import com.moldy.moldymarket.wallet.service.WalletService;
+import com.moldy.moldymarket.order.entity.Order;
+import com.moldy.moldymarket.order.service.OrderFundsService;
 
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -45,8 +45,7 @@ public class DisputeService {
     OrderRepository orderRepository;
     CurrentUser currentUser;
     DisputeMapper disputeMapper;
-    OrderService orderService;
-    WalletService walletService;
+    OrderFundsService orderFundsService;
     ApplicationEventPublisher applicationEventPublisher;
     FileStorageService fileStorageService;
 
@@ -55,16 +54,15 @@ public class DisputeService {
     public DisputeResponse createDispute(DisputeCreationRequest request) {
         var user = currentUser.findCurrentUser();
 
-        var order = orderRepository.findById(request.orderId())
-                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_EXISTED));
+        var order = lockOrder(request.orderId());
 
         //validate order
+        if(!order.getBuyerId().equals(user.getId())) throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
         if(!order.getStatus().equals(OrderStatus.COMPLETED)){
             throw new AppException(ErrorCode.INVALID_ORDER_STATE);
         }
-        if(!order.getBuyerId().equals(user.getId())) throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
         if(order.getSellerId() == null) throw new AppException(ErrorCode.INVALID_ORDER);
-        if(order.getReturnDeadline() == null || Instant.now().isAfter(order.getReturnDeadline()))
+        if(order.getReturnDeadline() == null || !Instant.now().isBefore(order.getReturnDeadline()))
             throw new AppException(ErrorCode.DISPUTE_PERIOD_EXPIRED);
         var existingDispute = disputeRepository.findByOrderId(order.getId());
         if (request.imageFileIds() != null && request.imageUrls() != null && !request.imageUrls().isEmpty())
@@ -93,8 +91,7 @@ public class DisputeService {
             disputeRequest.setImageFileIds(mediaIds);
             disputeRepository.save(disputeRequest);
         }
-        if(orderRepository.markDisputed(order.getId(), Instant.now()) != 1)
-            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        order.setStatus(OrderStatus.DISPUTED);
 
         return withMedia(disputeMapper.toDisputeResponse(disputeRequest), disputeRequest);
     }
@@ -117,15 +114,13 @@ public class DisputeService {
 
     @Transactional
     public DisputeResponse cancelMyDispute(UUID orderId){
-        assertOrderOwner(orderId);
+        var order = lockOrder(orderId);
+        if (!order.getBuyerId().equals(currentUser.findCurrentUser().getId()))
+            throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
         var disputeRequest = disputeRepository.findByOrderId(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.DISPUTE_NOT_EXISTED));
-        if(!disputeRequest.getStatus().equals(DisputeStatus.PENDING_APPROVAL) && !disputeRequest.getStatus().equals(DisputeStatus.OPEN))
-            throw new AppException(ErrorCode.DISPUTE_INVALID_STATE);
-
-        if(orderRepository.revertDisputed(orderId, Instant.now()) != 1){
-            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
-        }
+        requireOpenDispute(order, disputeRequest);
+        order.setStatus(OrderStatus.COMPLETED);
         disputeRequest.cancel();
         return withMedia(disputeMapper.toDisputeResponse(disputeRequest), disputeRequest);
     }
@@ -148,26 +143,21 @@ public class DisputeService {
     @PreAuthorize("hasRole('ADMIN')")
     public DisputeResponse giveDecisionForDispute(UUID id, ReviewDisputeRequest request) {
         var user = currentUser.findCurrentUser();
+        UUID orderId = disputeRepository.findOrderIdByDisputeId(id)
+                .orElseThrow(() -> new AppException(ErrorCode.DISPUTE_NOT_EXISTED));
+        var order = lockOrder(orderId);
         var disputeRequest = disputeRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.DISPUTE_NOT_EXISTED));
-
+        requireOpenDispute(order, disputeRequest);
 
         switch (request.decision()) {
             case APPROVE -> {
-                var order = orderRepository.findById(disputeRequest.getOrderId())
-                        .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_EXISTED));
+                orderFundsService.refundDisputedOrder(orderId);
                 disputeRequest.approve(user.getId(), request.note());
-                orderService.refundDisputeOrder(order.getId());
-                walletService.creditDisputeRefund(
-                        order.getBuyerId(),
-                        order.getId(),
-                        order.getOrderCode(),
-                        order.getTotalAmount()
-                );
             }
             case REJECT -> {
                 disputeRequest.reject(user.getId(), request.note());
-                orderService.completeDisputeOrder(disputeRequest.getOrderId());
+                order.setStatus(OrderStatus.COMPLETED);
             }
         }
         applicationEventPublisher.publishEvent(new DisputeStatusChangedEvent(
@@ -202,12 +192,18 @@ public class DisputeService {
                 .toList();
     }
 
-    private void assertOrderOwner(UUID orderId){
-        var user = currentUser.findCurrentUser();
-        var order = orderRepository.findById(orderId)
+    private Order lockOrder(UUID orderId) {
+        return orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_EXISTED));
+    }
 
-        if(!order.getBuyerId().equals(user.getId())) throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
+    private void requireOpenDispute(Order order, DisputeRequest dispute) {
+        if (dispute.getStatus() != DisputeStatus.OPEN && dispute.getStatus() != DisputeStatus.PENDING_APPROVAL) {
+            throw new AppException(ErrorCode.DISPUTE_INVALID_STATE);
+        }
+        if (order.getStatus() != OrderStatus.DISPUTED) {
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
     }
 
     private DisputeResponse withMedia(DisputeResponse response, DisputeRequest request) {

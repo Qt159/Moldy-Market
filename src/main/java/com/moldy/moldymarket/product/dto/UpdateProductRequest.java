@@ -37,15 +37,21 @@ public record UpdateProductRequest(
         @Size(max = 10, message = "A product can have at most 10 media files")
         List<@NotNull UUID> imageFileIds,
 
-        Boolean allowOffer
+        Boolean allowOffer,
+        @Size(max = 120) @Pattern(regexp = "(?:[a-z0-9]+(?:-[a-z0-9]+)*)?") String catalogVariantKey
 ) {
     public UpdateProductRequest(String title, String description, BigDecimal price, ProductCondition condition,
             List<String> images, Map<String, Object> attributes, Long version) {
-        this(title, description, price, condition, images, attributes, version, null, null);
+        this(title, description, price, condition, images, attributes, version, null, null, null);
     }
 
     public UpdateProductRequest(String title, String description, BigDecimal price, ProductCondition condition,
             List<String> images, Map<String, Object> attributes, Long version, List<UUID> imageFileIds) {
-        this(title, description, price, condition, images, attributes, version, imageFileIds, null);
+        this(title, description, price, condition, images, attributes, version, imageFileIds, null, null);
+    }
+
+    public UpdateProductRequest(String title, String description, BigDecimal price, ProductCondition condition,
+            List<String> images, Map<String, Object> attributes, Long version, List<UUID> imageFileIds, Boolean allowOffer) {
+        this(title, description, price, condition, images, attributes, version, imageFileIds, allowOffer, null);
     }
 }

@@ -35,10 +35,10 @@ class SePayWebhookVerifierTest {
             var headers=headers(timestamp,BODY); assertUnauthorized(()->verifier.verify(BODY,headers));
         }
     }
-    @Test void acceptsOfficialApikeyAuthorizationHeaderUsingSecretKeyFallback() {
+    @Test void rejectsUsingTheHmacSecretAsAnApiKey() {
         var headers = new HttpHeaders();
         headers.set(HttpHeaders.AUTHORIZATION, "Apikey " + SECRET);
-        assertThatCode(() -> verifier.verify(BODY, headers)).doesNotThrowAnyException();
+        assertUnauthorized(() -> verifier.verify(BODY, headers));
     }
     @Test void acceptsDedicatedApiKeyWhenConfigured() {
         ReflectionTestUtils.setField(verifier, "apiKey", "dedicated-sepay-api-key");

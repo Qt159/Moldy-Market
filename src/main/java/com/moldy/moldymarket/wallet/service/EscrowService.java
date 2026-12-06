@@ -2,6 +2,8 @@ package com.moldy.moldymarket.wallet.service;
 
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.order.repository.OrderFundsRepository;
+import com.moldy.moldymarket.order.repository.OrderRepository;
 import com.moldy.moldymarket.wallet.dto.request.EscrowHoldRequest;
 import com.moldy.moldymarket.wallet.dto.response.EscrowHoldResponse;
 import com.moldy.moldymarket.wallet.entity.EscrowHold;
@@ -24,6 +26,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -35,11 +38,22 @@ public class EscrowService {
     WalletTransactionRepository transactionRepository;
     EscrowMapper escrowMapper;
     ApplicationEventPublisher events;
+    OrderRepository orderRepository;
+    OrderFundsRepository orderFundsRepository;
 
     @Transactional(timeout = 30)
     public EscrowHoldResponse hold(EscrowHoldRequest request) {
-        if (request.amount().compareTo(BigDecimal.ZERO) <= 0) {
+        UUID orderId = lockMarketplaceOrder(request.orderId());
+        if (orderId != null) throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        if (request.amount() == null || request.amount().signum() <= 0
+                || request.fee() == null || request.fee().signum() < 0
+                || request.fee().compareTo(request.amount()) > 0
+                || request.amount().stripTrailingZeros().scale() > 2
+                || request.fee().stripTrailingZeros().scale() > 2) {
             throw new AppException(ErrorCode.WALLET_INVALID_AMOUNT);
+        }
+        if (request.buyerId() == null || request.sellerId() == null || request.buyerId().equals(request.sellerId())) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
         }
 
         return escrowMapper.toEscrowHoldResponse(escrowHoldRepository.findByOrderId(request.orderId())
@@ -151,8 +165,23 @@ public class EscrowService {
 
 
     private EscrowHold getHoldForUpdate(String orderId) {
+        UUID marketplaceOrderId = lockMarketplaceOrder(orderId);
+        if (marketplaceOrderId != null && orderFundsRepository.existsById(marketplaceOrderId)) {
+            throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        }
         return escrowHoldRepository.findByOrderIdForUpdate(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ESCROW_NOT_FOUND));
+    }
+
+    private UUID lockMarketplaceOrder(String orderId) {
+        if (orderId == null) return null;
+        UUID id;
+        try {
+            id = UUID.fromString(orderId.strip());
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+        return orderRepository.findByIdForUpdate(id).isPresent() ? id : null;
     }
 
     private void requireStatus(EscrowHold hold, EscrowStatus expected) {

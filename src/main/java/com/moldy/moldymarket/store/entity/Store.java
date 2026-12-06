@@ -35,6 +35,24 @@ public class Store {
     @Column(name = "created_at", nullable = false, updatable = false)
     Instant createdAt = Instant.now();
 
+    @Column(name = "appraisal_rejections", nullable = false, columnDefinition = "integer default 0")
+    int appraisalRejections;
+
+    @Column(name = "appraisal_cooldown_until")
+    Instant appraisalCooldownUntil;
+
+    public boolean isAppraisalCoolingDown(Instant now) {
+        return appraisalCooldownUntil != null && now.isBefore(appraisalCooldownUntil);
+    }
+
+    public void recordAppraisalRejection(Instant now) {
+        if (isAppraisalCoolingDown(now)) return;
+        if (++appraisalRejections == 3) {
+            appraisalRejections = 0;
+            appraisalCooldownUntil = now.plusSeconds(24 * 60 * 60);
+        }
+    }
+
     public Store(UUID ownerId, String name, String description, String pickupAddress) {
         this.ownerId = ownerId;
         this.name = name;

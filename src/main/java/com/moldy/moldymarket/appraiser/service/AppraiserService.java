@@ -1,4 +1,6 @@
 package com.moldy.moldymarket.appraiser.service;
+import com.moldy.moldymarket.adminaudit.AdminAuditEntry.Action;
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
 import com.moldy.moldymarket.appraiser.dto.request.RegisterAppraiserRequest;
 import com.moldy.moldymarket.appraiser.dto.request.UpdateAppraiserProfileRequest;
 import com.moldy.moldymarket.appraiser.dto.request.RejectAppraiserRequest;
@@ -56,6 +58,7 @@ public class AppraiserService {
     private final StoredFileRepository storedFileRepository;
     private final RoleRepository roleRepository;
     private final UserRoleRepository userRoleRepository;
+    private final AdminAuditService audit;
     public AppraiserRegistrationResponse register(
             UUID userId, RegisterAppraiserRequest request) {
         log.info("Registering new appraiser for user: {}", userId);
@@ -204,6 +207,7 @@ public class AppraiserService {
     public AppraiserStatusResponse approveAppraiser(UUID appraiserId) {
         log.info("Approving appraiser: {}", appraiserId);
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        AppraiserStatus previousStatus = appraiser.getStatus();
         try {
             appraiser.approve();
         } catch (IllegalStateException e) {
@@ -212,6 +216,7 @@ public class AppraiserService {
         }
         appraiser = appraiserRepository.save(appraiser);
         ensureAppraiserRoleGranted(appraiser.getUserId());
+        audit.record(Action.APPRAISER_APPROVE, appraiserId, previousStatus, appraiser.getStatus());
         log.info("Appraiser approved: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }
@@ -219,6 +224,7 @@ public class AppraiserService {
             UUID appraiserId, RejectAppraiserRequest request) {
         log.info("Rejecting appraiser: {}", appraiserId);
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        AppraiserStatus previousStatus = appraiser.getStatus();
         try {
             appraiser.reject(request.getRejectionReason());
         } catch (IllegalStateException e) {
@@ -228,6 +234,7 @@ public class AppraiserService {
             throw new AppException(
                     ErrorCode.INVALID_REQUEST, e.getMessage());}
         appraiser = appraiserRepository.save(appraiser);
+        audit.record(Action.APPRAISER_REJECT, appraiserId, previousStatus, appraiser.getStatus());
         log.info("Appraiser rejected: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }
@@ -235,6 +242,7 @@ public class AppraiserService {
             UUID appraiserId, SuspendAppraiserRequest request) {
         log.info("Suspending appraiser: {}", appraiserId);
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        AppraiserStatus previousStatus = appraiser.getStatus();
         try {
             appraiser.suspend(request.getReason(), request.getSuspensionUntil());
         } catch (IllegalStateException e) {
@@ -244,12 +252,14 @@ public class AppraiserService {
             throw new AppException(ErrorCode.INVALID_REQUEST, e.getMessage());
         }
         appraiser = appraiserRepository.save(appraiser);
+        audit.record(Action.APPRAISER_SUSPEND, appraiserId, previousStatus, appraiser.getStatus());
         log.info("Appraiser suspended: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }
     public AppraiserStatusResponse resumeAppraiser(UUID appraiserId) {
         log.info("Resuming appraiser: {}", appraiserId);
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        AppraiserStatus previousStatus = appraiser.getStatus();
         try {
             appraiser.resume();
         } catch (IllegalStateException e) {
@@ -258,6 +268,7 @@ public class AppraiserService {
         }
         appraiser = appraiserRepository.save(appraiser);
         ensureAppraiserRoleGranted(appraiser.getUserId());
+        audit.record(Action.APPRAISER_RESUME, appraiserId, previousStatus, appraiser.getStatus());
         log.info("Appraiser resumed: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }

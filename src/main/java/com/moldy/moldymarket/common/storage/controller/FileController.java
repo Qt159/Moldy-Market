@@ -7,6 +7,8 @@ import com.moldy.moldymarket.common.storage.dto.response.PresignedUrlResponse;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.common.ratelimit.RateLimiter;
+import com.moldy.moldymarket.common.ratelimit.RateLimitPolicy;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,7 @@ import java.util.UUID;
 public class FileController {
 
     private final FileStorageService fileStorageService;
+    private final RateLimiter rateLimiter;
 
     @GetMapping("/{fileId}/view")
     public ResponseEntity<Void> viewAvatar(@PathVariable UUID fileId) {
@@ -36,6 +39,7 @@ public class FileController {
             @Valid @RequestBody PresignedUrlRequest request,
             Authentication authentication) {
         UUID ownerId = currentUserId(authentication);
+        rateLimiter.check(RateLimitPolicy.FILE_UPLOAD_START, ownerId.toString());
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(fileStorageService.createUploadUrl(ownerId, request));
@@ -46,6 +50,7 @@ public class FileController {
             @PathVariable UUID fileId,
             Authentication authentication) {
         UUID ownerId = currentUserId(authentication);
+        rateLimiter.check(RateLimitPolicy.FILE_UPLOAD_CONFIRM, ownerId.toString());
 
         return ResponseEntity.ok(
                 fileStorageService.confirmUpload(fileId, ownerId));

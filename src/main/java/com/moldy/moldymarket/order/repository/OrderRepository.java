@@ -14,7 +14,8 @@ import org.springframework.stereotype.Repository;
 import java.util.Collection;
 import java.util.List;
 import java.time.Instant;
-import org.springframework.data.jpa.repository.Modifying;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -29,6 +30,19 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
 
     @Query("select o.checkoutGroup.id from Order o where o.id = :id")
     Optional<UUID> findCheckoutGroupIdByOrderId(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from Order o where o.id = :id")
+    Optional<Order> findByIdForUpdate(@Param("id") UUID id);
+
+    @Query("""
+            select o.id from Order o
+            where o.status = :status and o.checkoutGroup is not null
+              and o.deliveredAt <= :cutoff and o.paidAt <= :cutoff
+            order by o.deliveredAt, o.id
+            """)
+    List<UUID> findDeliveredOrderIdsReadyForCompletion(@Param("status") OrderStatus status,
+                                                        @Param("cutoff") Instant cutoff);
 
     List<Order> findAllByBuyerIdOrderByCreatedAtDesc(@Param("buyerId") UUID buyerId);
 
@@ -52,11 +66,11 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
               and (:fromInstant is null or o.createdAt >= :fromInstant)
               and (:toInstant is null or o.createdAt < :toInstant)
               and (:keywordPattern is null
-                   or lower(o.orderCode) like :keywordPattern
-                   or lower(o.receiverName) like :keywordPattern
+                   or lower(o.orderCode) like :keywordPattern escape '\\'
+                   or lower(o.receiverName) like :keywordPattern escape '\\'
                    or exists (
                        select 1 from OrderItem i
-                       where i.order = o and lower(i.productName) like :keywordPattern
+                       where i.order = o and lower(i.productName) like :keywordPattern escape '\\'
                    ))
             """, countQuery = """
             select count(o) from Order o
@@ -65,11 +79,11 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
               and (:fromInstant is null or o.createdAt >= :fromInstant)
               and (:toInstant is null or o.createdAt < :toInstant)
               and (:keywordPattern is null
-                   or lower(o.orderCode) like :keywordPattern
-                   or lower(o.receiverName) like :keywordPattern
+                   or lower(o.orderCode) like :keywordPattern escape '\\'
+                   or lower(o.receiverName) like :keywordPattern escape '\\'
                    or exists (
                        select 1 from OrderItem i
-                       where i.order = o and lower(i.productName) like :keywordPattern
+                       where i.order = o and lower(i.productName) like :keywordPattern escape '\\'
                    ))
             """)
     Page<UUID> findStoreOrderIdsFiltered(@Param("storeId") UUID storeId,
@@ -94,36 +108,6 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
             group by o.status
             """)
     List<Object[]> countStoreOrdersByStatus(@Param("storeId") UUID storeId);
-
-    @Modifying(flushAutomatically = true)
-    @Query("""
-        update Order o
-           set o.status = com.moldy.moldymarket.order.enums.OrderStatus.DISPUTED,
-               o.updatedAt = :now, o.version = o.version + 1
-         where o.id = :id
-           and o.status = com.moldy.moldymarket.order.enums.OrderStatus.COMPLETED
-        """)
-    int markDisputed(@Param("id") UUID id, @Param("now") Instant now);
-
-    @Modifying(flushAutomatically = true)
-    @Query("""
-        update Order o
-           set o.status = com.moldy.moldymarket.order.enums.OrderStatus.COMPLETED,
-               o.updatedAt = :now, o.version = o.version + 1
-         where o.id = :id
-           and o.status = com.moldy.moldymarket.order.enums.OrderStatus.DISPUTED
-        """)
-    int revertDisputed(@Param("id") UUID id, @Param("now") Instant now);
-
-    @Modifying(flushAutomatically = true)
-    @Query("""
-        update Order o
-           set o.status = com.moldy.moldymarket.order.enums.OrderStatus.REFUNDED,
-               o.updatedAt = :now, o.version = o.version + 1
-         where o.id = :id
-           and o.status = com.moldy.moldymarket.order.enums.OrderStatus.DISPUTED
-        """)
-    int markRefunded(@Param("id") UUID id, @Param("now") Instant now);
 
     long countByBuyerIdAndStatusIn(UUID buyerId, Collection<OrderStatus> statuses);
     long countBySellerIdAndStatusIn(UUID sellerId, Collection<OrderStatus> statuses);

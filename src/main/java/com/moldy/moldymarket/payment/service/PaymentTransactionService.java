@@ -20,6 +20,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +34,9 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class PaymentTransactionService {
+    @Value("${sePay.bank.account:}")
+    @lombok.experimental.NonFinal
+    String receivingAccount;
     static Pattern CODE_PATTERN = Pattern.compile("MM[A-Z0-9]{8}", Pattern.CASE_INSENSITIVE);
     PaymentRepository paymentRepository;
     PaymentTransactionRepository paymentTransactionRepository;
@@ -49,6 +53,14 @@ public class PaymentTransactionService {
         //record only: our own payouts and refunds
         if(incomingTransfer.type() == TransferType.OUT){
             paymentTransaction.recordMatch(null, MatchStatus.IGNORED);
+            return;
+        }
+
+        if ("sepay".equalsIgnoreCase(incomingTransfer.provider()) &&
+                (receivingAccount == null || receivingAccount.isBlank()
+                        || !receivingAccount.strip().equals(incomingTransfer.accountNumber()))) {
+            paymentTransaction.recordMatch(null, MatchStatus.IGNORED);
+            log.warn("Incoming transfer receiver mismatch: externalId={}", incomingTransfer.externalId());
             return;
         }
 

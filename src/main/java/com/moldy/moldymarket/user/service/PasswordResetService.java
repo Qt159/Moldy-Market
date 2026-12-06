@@ -14,7 +14,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import software.amazon.awssdk.services.s3.endpoints.internal.Value;
 
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -49,8 +48,8 @@ public class PasswordResetService {
         EmailVerificationOtp otp = otpRepository.findById(user.getId())
                 .orElseGet(() -> new EmailVerificationOtp(user.getId()));
 
-        if (otp.getSentAt() != null && now.isBefore(otp.getExpiresAt().plusSeconds(60))) {
-            throw new AppException(ErrorCode.OTP_RESEND_TOO_SOON);
+        if (otp.getSentAt() != null && now.isBefore(otp.getSentAt().plusSeconds(60))) {
+            return;
         }
 
         String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));

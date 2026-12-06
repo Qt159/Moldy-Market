@@ -10,6 +10,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+
+import static com.moldy.moldymarket.config.PaginationConfig.validateSort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,6 +27,14 @@ import java.util.UUID;
 public class AppraisalAssignmentController {
 
     private final AppraisalAssignmentService assignmentService;
+
+    @PostMapping("/claim/{requestId}")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasAuthority('" + PermissionConstants.APPRAISAL_TASK_ACCEPT + "')")
+    public ApiResponse<AppraisalAssignmentResponse> claim(
+            @PathVariable UUID requestId, @AuthenticationPrincipal CustomUserDetails userDetails) {
+        return ApiResponse.success(assignmentService.claim(requestId, userDetails.getUserId()));
+    }
 
     @PostMapping("/select-appraiser")
     @PreAuthorize("hasAuthority('" + PermissionConstants.APPRAISAL_REQUEST_CREATE + "')")
@@ -60,7 +70,7 @@ public class AppraisalAssignmentController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PageableDefault(size = 20, sort = "assignedAt") Pageable pageable) {
         Page<AppraisalAssignmentResponse> response =
-                assignmentService.getMyAssignments(userDetails.getUserId(), pageable);
+                assignmentService.getMyAssignments(userDetails.getUserId(), validateSort(pageable, "id", "assignedAt"));
 
         return ResponseEntity.ok(ApiResponse.success(response));
     }
@@ -72,7 +82,7 @@ public class AppraisalAssignmentController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PageableDefault(size = 20, sort = "assignedAt") Pageable pageable) {
         Page<AppraisalAssignmentResponse> response =
-                assignmentService.getSellerAssignments(userDetails.getUserId(), pageable);
+                assignmentService.getSellerAssignments(userDetails.getUserId(), validateSort(pageable, "id", "assignedAt"));
 
         return ResponseEntity.ok(ApiResponse.success(response));
     }

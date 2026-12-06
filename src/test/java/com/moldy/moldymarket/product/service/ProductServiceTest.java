@@ -1,5 +1,8 @@
 package com.moldy.moldymarket.product.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+import com.moldy.moldymarket.appraisal.request.service.AppraisalRequestService;
+
 import com.moldy.moldymarket.category.service.CategoryService;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
@@ -54,6 +57,8 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ProductServiceTest {
+    @Mock private AdminAuditService audit;
+    @Mock private AppraisalRequestService appraisalRequestService;
 
     @Mock
     private ProductRepository productRepository;
@@ -130,6 +135,26 @@ class ProductServiceTest {
         verify(rateLimiter).check(RateLimitPolicy.PRODUCT_CREATE, sellerId.toString());
         verify(categoryService).validateProductCategory(categoryId);
         verify(productRepository).save(any(Product.class));
+    }
+
+    @Test
+    void createsPendingListingAndAppraisalForTheSameProduct() {
+        UUID storeId = UUID.randomUUID();
+        Authentication auth = mockAuth(sellerId);
+        CreateProductRequest request = new CreateProductRequest(
+                storeId, categoryId, "ThinkPad T14", "Laptop for appraisal", BigDecimal.TEN,
+                ProductCondition.USED, PricingStrategy.SELLER_SET, List.of("https://example.test/laptop.jpg"),
+                Map.of(), null, true, true);
+        when(productRepository.save(any(Product.class))).thenAnswer(call -> call.getArgument(0));
+        when(productMapper.toResponse(any(Product.class))).thenReturn(mock(ProductResponse.class));
+
+        productService.create(auth, request);
+
+        ArgumentCaptor<Product> listing = ArgumentCaptor.forClass(Product.class);
+        verify(productRepository).save(listing.capture());
+        assertThat(listing.getValue().getStatus()).isEqualTo(ProductStatus.PENDING_APPRAISAL);
+        verify(storeAccessGuard).requireStoreAccess(storeId, sellerId, PermissionConstants.APPRAISAL_REQUEST_CREATE);
+        verify(appraisalRequestService).createForPendingListing(listing.getValue());
     }
 
     @Test

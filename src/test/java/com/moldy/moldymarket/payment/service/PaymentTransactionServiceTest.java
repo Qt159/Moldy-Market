@@ -35,6 +35,7 @@ class PaymentTransactionServiceTest {
     PaymentTransaction transaction;
     CheckoutGroup checkout;
     @BeforeEach void setup() {
+        ReflectionTestUtils.setField(service, "receivingAccount", "test-account");
         checkout=CheckoutGroup.builder().expiredAt(Instant.now().plusSeconds(900)).build();
         ReflectionTestUtils.setField(checkout,"id",checkoutId);
         payment=Payment.builder().checkoutGroupId(checkoutId).payerId(UUID.randomUUID()).amount(BigDecimal.TEN)

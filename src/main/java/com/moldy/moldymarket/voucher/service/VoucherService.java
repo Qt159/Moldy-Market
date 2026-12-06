@@ -16,6 +16,7 @@ import com.moldy.moldymarket.voucher.repository.VoucherRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +35,7 @@ public class VoucherService {
 
     private final VoucherRepository voucherRepository;
     private final StoreRepository storeRepository;
+    private final JdbcClient jdbcClient;
 
     @Transactional
     public VoucherResponse createVoucher(CreateVoucherRequest request) {
@@ -178,6 +180,23 @@ public class VoucherService {
                 ? voucherRepository.reserveOne(voucher.getId())
                 : voucherRepository.consumeOne(voucher.getId());
         if (updated != 1) throw new AppException(ErrorCode.VOUCHER_OUT_OF_STOCK);
+    }
+
+    @Transactional
+    public void reserveRedemption(UUID voucherId, UUID userId, UUID checkoutId) {
+        int inserted = jdbcClient.sql("""
+                INSERT INTO voucher_redemptions (voucher_id, user_id, checkout_id)
+                VALUES (:voucherId, :userId, :checkoutId)
+                ON CONFLICT (voucher_id, user_id) DO NOTHING
+                """).param("voucherId", voucherId).param("userId", userId)
+                .param("checkoutId", checkoutId).update();
+        if (inserted != 1) throw new AppException(ErrorCode.VOUCHER_ALREADY_USED);
+    }
+
+    @Transactional
+    public void releaseRedemption(UUID checkoutId) {
+        jdbcClient.sql("DELETE FROM voucher_redemptions WHERE checkout_id = :checkoutId")
+                .param("checkoutId", checkoutId).update();
     }
 
     @Transactional

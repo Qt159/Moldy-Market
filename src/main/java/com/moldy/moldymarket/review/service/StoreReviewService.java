@@ -1,5 +1,8 @@
 package com.moldy.moldymarket.review.service;
 
+import com.moldy.moldymarket.security.PermissionConstants;
+import com.moldy.moldymarket.store.service.StoreAccessGuard;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
@@ -16,11 +19,14 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -30,6 +36,7 @@ public class StoreReviewService {
 
     StoreReviewRepository reviewRepository;
     OrderRepository orderRepository;
+    StoreAccessGuard storeAccessGuard;
     CurrentUser currentUser;
 
     @Transactional
@@ -88,34 +95,39 @@ public class StoreReviewService {
     }
 
     @Transactional(readOnly = true)
-    public StoreRatingSummaryResponse getStoreReviews(UUID storeId) {
-        List<StoreReview> reviews = reviewRepository.findAllByStoreIdOrderByCreatedAtDesc(storeId);
-        double average = 0.0;
-        if (!reviews.isEmpty()) {
-            double rawAvg = reviews.stream()
-                    .mapToInt(StoreReview::getRating)
-                    .average()
-                    .orElse(0.0);
-            average = Math.round(rawAvg * 10.0) / 10.0;
+    public StoreRatingSummaryResponse getStoreReviews(
+            UUID storeId, Integer rating, boolean withComment, Pageable pageable) {
+        var page = reviewRepository.findStoreReviews(
+                storeId, rating, withComment, PageRequest.of(pageable.getPageNumber(), pageable.getPageSize()));
+        Map<Integer, Long> countsByRating = new HashMap<>();
+        long total = 0;
+        long stars = 0;
+        long commentCount = 0;
+        for (var count : reviewRepository.countStoreRatings(storeId)) {
+            countsByRating.put(count.getRating(), count.getReviewCount());
+            total += count.getReviewCount();
+            stars += count.getRating() * count.getReviewCount();
+            commentCount += count.getCommentCount();
         }
-
-        List<StoreReviewResponse> responses = reviews.stream()
-                .map(StoreReviewResponse::from)
-                .toList();
-
-        return new StoreRatingSummaryResponse(storeId, average, responses.size(), responses);
+        double average = total == 0 ? 0.0 : Math.round(stars * 10.0 / total) / 10.0;
+        return new StoreRatingSummaryResponse(storeId, average, total,
+                page.map(StoreReviewResponse::from).getContent(), countsByRating, commentCount,
+                page.getTotalElements(), page.hasNext());
     }
 
     @Transactional
     public StoreReviewResponse replyToReview(UUID reviewId, ReplyStoreReviewRequest request) {
         UUID actorId = currentUser.findCurrentUser().getId();
-        StoreReview review = reviewRepository.findById(reviewId)
+        StoreReview review = reviewRepository.findByIdForUpdate(reviewId)
                 .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND));
 
-        if (!review.getSellerId().equals(actorId)) {
+        if (review.getStoreId() != null) {
+            storeAccessGuard.requireStoreAccess(review.getStoreId(), actorId, PermissionConstants.STORE_WORKSPACE_ACCESS);
+        } else if (!review.getSellerId().equals(actorId)) {
             throw new AppException(ErrorCode.STORE_ACCESS_DENIED);
         }
 
+        if (review.getSellerReply() != null) throw new AppException(ErrorCode.DATA_CONFLICT);
         review.setSellerReply(request.reply().trim());
         review.setRepliedAt(Instant.now());
         return StoreReviewResponse.from(reviewRepository.save(review));

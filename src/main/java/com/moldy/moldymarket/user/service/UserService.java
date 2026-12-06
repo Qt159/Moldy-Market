@@ -8,6 +8,7 @@ import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.enums.FileStatus;
 import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
+import com.moldy.moldymarket.security.refreshToken.service.RefreshTokenService;
 import com.moldy.moldymarket.user.dto.request.ChangePasswordRequest;
 import com.moldy.moldymarket.user.dto.request.LockUserRequest;
 import com.moldy.moldymarket.user.dto.request.UpdateProfileRequest;
@@ -44,6 +45,7 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final UserMapper userMapper;
     private final StoredFileRepository storedFileRepository;
+    private final RefreshTokenService refreshTokenService;
 
     // Lấy thông tin user đang login
     @Transactional
@@ -113,7 +115,9 @@ public class UserService {
     // Change password
     @Transactional
     public void changePassword(Authentication authentication, ChangePasswordRequest request) {
-        User user = extractUser(authentication);
+        UUID userId = ((CustomUserDetails) authentication.getPrincipal()).getUserId();
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
 
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
             throw new AppException(ErrorCode.INVALID_CREDENTIALS);
@@ -125,6 +129,7 @@ public class UserService {
 
         user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
         userRepository.save(user);
+        refreshTokenService.revokeAllForUser(user);
     }
 
     // Admin: xem user

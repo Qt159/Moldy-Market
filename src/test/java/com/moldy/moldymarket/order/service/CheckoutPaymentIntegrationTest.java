@@ -1,38 +1,65 @@
 package com.moldy.moldymarket.order.service;
 
+import com.moldy.moldymarket.payment.enums.MatchStatus;
+import com.moldy.moldymarket.voucher.model.DiscountType;
+import com.moldy.moldymarket.voucher.model.Voucher;
 import com.moldy.moldymarket.cart.entity.Cart;
 import com.moldy.moldymarket.cart.entity.CartItem;
 import com.moldy.moldymarket.cart.service.CartService;
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.dispute.dto.request.DisputeCreationRequest;
+import com.moldy.moldymarket.dispute.dto.request.ReviewDisputeRequest;
+import com.moldy.moldymarket.dispute.enums.DisputeDecision;
+import com.moldy.moldymarket.dispute.enums.DisputeReason;
+import com.moldy.moldymarket.dispute.enums.DisputeStatus;
+import com.moldy.moldymarket.dispute.repository.DisputeRepository;
+import com.moldy.moldymarket.dispute.service.DisputeService;
 import com.moldy.moldymarket.order.dto.request.*;
 import com.moldy.moldymarket.order.dto.response.CheckoutResponse;
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
+import com.moldy.moldymarket.order.entity.Order;
+import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.enums.*;
+import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.payment.enums.*;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
 import com.moldy.moldymarket.payment.service.PaymentTransactionService;
 import com.moldy.moldymarket.payment.webhook.IncomingTransfer;
 import com.moldy.moldymarket.product.entity.*;
 import com.moldy.moldymarket.user.entity.*;
+import com.moldy.moldymarket.wallet.repository.WalletRepository;
+import com.moldy.moldymarket.wallet.repository.WalletTransactionRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
@@ -41,13 +68,49 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties={"checkout.expiration.enabled=false","sePay.webhook.secret-key=checkout-integration-test-secret"})
+@SpringBootTest(properties = {
+        "checkout.expiration.enabled=false",
+        "order-funds.settlement.enabled=false",
+        "order.completion.enabled=false",
+        "sePay.webhook.secret-key=checkout-integration-test-secret",
+        "sePay.bank.account=test-account",
+        "security.jwt.secret=checkout-settlement-integration-test-only",
+        "admin.password=checkout-settlement-integration-test-only",
+        "notifications.outbox.enabled=false",
+        "app.rate-limit.store=memory"
+})
 @AutoConfigureMockMvc
+@Testcontainers
 class CheckoutPaymentIntegrationTest {
+    @Container
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16");
+
+    @DynamicPropertySource
+    static void databaseProperties(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        properties.add("spring.datasource.username", POSTGRES::getUsername);
+        properties.add("spring.datasource.password", POSTGRES::getPassword);
+        properties.add("spring.jpa.hibernate.ddl-auto", () -> "create");
+    }
+
+    @BeforeAll
+    static void migrateOrderFunds(@Autowired JdbcTemplate jdbc) throws Exception {
+        jdbc.execute(Files.readString(Path.of("deploy/sql/20261206-order-funds.sql")));
+        jdbc.execute(Files.readString(Path.of("deploy/sql/20261206-voucher-redemptions.sql")));
+        jdbc.execute(Files.readString(Path.of("deploy/sql/20261206-withdrawal-hardening.sql")));
+        jdbc.execute(Files.readString(Path.of("deploy/sql/20261206-product-description-size.sql")));
+    }
+
     @Autowired CheckoutGroupService checkoutService;
     @Autowired PaymentTransactionService transferService;
     @Autowired PaymentRepository payments;
     @Autowired OrderService orders;
+    @Autowired OrderFundsService fundsService;
+    @Autowired OrderFundsRepository fundsRepository;
+    @Autowired DisputeService disputes;
+    @Autowired DisputeRepository disputeRepository;
+    @Autowired WalletRepository wallets;
+    @Autowired WalletTransactionRepository walletTransactions;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired MockMvc mvc;
     @MockitoSpyBean CartService carts;
@@ -56,6 +119,7 @@ class CheckoutPaymentIntegrationTest {
     List<UUID> userIds=new ArrayList<>(), productIds=new ArrayList<>();
     List<UUID> checkoutIds=new CopyOnWriteArrayList<>();
     List<String> externalIds=new ArrayList<>();
+    List<UUID> voucherIds=new ArrayList<>();
     UUID buyerId, sellerId, otherSellerId;
     String buyerEmail, sellerEmail, otherSellerEmail;
 
@@ -86,13 +150,20 @@ class CheckoutPaymentIntegrationTest {
         SecurityContextHolder.clearContext();
         tx.executeWithoutResult(status->{
             if(!checkoutIds.isEmpty()) {
+                em.createNativeQuery("delete from voucher_redemptions where checkout_id in (:ids)")
+                        .setParameter("ids", checkoutIds).executeUpdate();
+                delete("delete from DisputeRequest d where d.orderId in (select o.id from Order o where o.checkoutGroup.id in :ids)", checkoutIds);
+                delete("delete from OrderFunds f where f.orderId in (select o.id from Order o where o.checkoutGroup.id in :ids)", checkoutIds);
                 delete("delete from Payment p where p.checkoutGroupId in :ids",checkoutIds);
                 delete("delete from OrderItem i where i.order.checkoutGroup.id in :ids",checkoutIds);
                 delete("delete from Order o where o.checkoutGroup.id in :ids",checkoutIds);
                 delete("delete from CheckoutGroup c where c.id in :ids",checkoutIds);
             }
             if(!externalIds.isEmpty()) delete("delete from PaymentTransaction p where lower(p.provider)='sepay' and p.externalId in :ids",externalIds);
+            if(!voucherIds.isEmpty()) delete("delete from Voucher v where v.id in :ids",voucherIds);
             if(!userIds.isEmpty()) {
+                delete("delete from WalletTransaction t where t.walletId in (select w.id from Wallet w where w.userId in :ids)", userIds);
+                delete("delete from Wallet w where w.userId in :ids", userIds);
                 delete("delete from CartItem i where i.cart.user.id in :ids",userIds);
                 delete("delete from Cart c where c.user.id in :ids",userIds);
             }
@@ -112,6 +183,11 @@ class CheckoutPaymentIntegrationTest {
         assertPaid(checkout.id());
         transferService.process(incoming(checkout.id()));
         tx.executeWithoutResult(status->{
+            assertThat(checkout.orders()).allSatisfy(order -> {
+                var funds = fundsRepository.findById(order.id()).orElseThrow();
+                assertThat(funds.getState()).isEqualTo(OrderFunds.State.HELD);
+                assertThat(funds.getBuyerPaidAmount()).isEqualByComparingTo(order.totalAmount());
+            });
             assertThat(cartProducts()).containsExactly(productIds.get(2));
             assertThat(em.createQuery("select p.matchStatus from PaymentTransaction p where p.externalId=:id",MatchStatus.class)
                     .setParameter("id",externalIds.get(1)).getSingleResult()).isEqualTo(MatchStatus.DUPLICATE);
@@ -128,6 +204,7 @@ class CheckoutPaymentIntegrationTest {
             var group=em.find(CheckoutGroup.class,checkout.id());
             assertThat(group.getStatus()).isEqualTo(CheckoutGroupStatus.PENDING_PAYMENT);
             assertThat(group.getOrders()).allMatch(order->order.getStatus()==OrderStatus.PENDING_PAYMENT);
+            assertThat(group.getOrders()).noneMatch(order -> fundsRepository.existsById(order.getId()));
             assertThat(payments.findByCheckoutGroupId(checkout.id()).orElseThrow().getStatus()).isEqualTo(PaymentStatus.PENDING);
             assertThat(cartProducts()).containsExactlyInAnyOrderElementsOf(productIds);
             assertThat(em.find(Product.class,productIds.get(0)).getStatus()).isEqualTo(ProductStatus.ACTIVE);
@@ -136,6 +213,47 @@ class CheckoutPaymentIntegrationTest {
         });
         transferService.process(incoming);
         assertPaid(checkout.id());
+    }
+
+    @Test void recordingTransferToAnotherBankAccountDoesNotPayCheckout() {
+        var checkout = create(PaymentMethod.ONLINE_BANKING, productIds.subList(0, 2));
+        var valid = incoming(checkout.id());
+        transferService.process(new IncomingTransfer(valid.provider(), valid.externalId(),
+                valid.transactionTime(), "different-account", valid.gateway(), valid.subAccount(),
+                valid.content(), valid.description(), valid.paymentCode(), valid.type(),
+                valid.amount(), valid.referenceCode(), valid.rawPayload()));
+
+        tx.executeWithoutResult(status -> {
+            assertThat(em.find(CheckoutGroup.class, checkout.id()).getStatus())
+                    .isEqualTo(CheckoutGroupStatus.PENDING_PAYMENT);
+            assertThat(em.createQuery("select t.matchStatus from PaymentTransaction t where t.externalId=:id",
+                    MatchStatus.class).setParameter("id", valid.externalId()).getSingleResult())
+                    .isEqualTo(MatchStatus.IGNORED);
+        });
+    }
+
+    @Test void voucherCannotBeReservedForTwoCheckoutsByTheSameBuyer() {
+        String code = tx.execute(status -> {
+            Voucher voucher = new Voucher();
+            voucher.setCode("TEST-" + UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT));
+            voucher.setDiscountType(DiscountType.FIXED);
+            voucher.setDiscountValue(BigDecimal.ONE);
+            voucher.setRemainingQuantity(3);
+            voucher.setExpiredAt(Instant.now().plusSeconds(3600));
+            em.persist(voucher);
+            voucherIds.add(voucher.getId());
+            return voucher.getCode();
+        });
+        create(PaymentMethod.ONLINE_BANKING, List.of(productIds.get(0)), code);
+
+        assertThatThrownBy(() -> create(PaymentMethod.ONLINE_BANKING, List.of(productIds.get(1)), code))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.VOUCHER_ALREADY_USED);
+        tx.executeWithoutResult(status -> {
+            Voucher voucher = em.find(Voucher.class, voucherIds.get(0));
+            assertThat(voucher.getReservedQuantity()).isEqualTo(1);
+            assertThat(voucher.getRemainingQuantity()).isEqualTo(2);
+        });
     }
 
     @Test void lateMoneyIsRetainedForReconciliationWithoutSellingOrRemovingCart() {
@@ -163,11 +281,165 @@ class CheckoutPaymentIntegrationTest {
         assertThatThrownBy(()->orders.startShipping(orderId)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
         authenticate(buyerEmail,"ADMIN"); orders.startShipping(orderId); orders.markDelivered(orderId); orders.receivedCOD(orderId);
         orders.receivedCOD(orderId);
+        assertThat(orderStatus(orderId)).isEqualTo(OrderStatus.DELIVERED);
         tx.executeWithoutResult(status->{
+            assertThat(fundsRepository.findById(orderId).orElseThrow().getState()).isEqualTo(OrderFunds.State.HELD);
             assertThat(payments.findByCheckoutGroupId(checkout.id()).orElseThrow().getStatus()).isEqualTo(PaymentStatus.SUCCESSFUL);
             assertThat(em.find(CheckoutGroup.class,checkout.id()).getStatus()).isEqualTo(CheckoutGroupStatus.PAID);
             assertThat(cartProducts()).containsExactlyInAnyOrder(productIds.get(1),productIds.get(2));
         });
+    }
+
+    @Test
+    void automaticallyCompletesOnlyThePaidCodOrderAfterBothMilestonesAreOldEnough() {
+        var checkout = create(PaymentMethod.COD, productIds.subList(0, 2));
+        UUID collectedId = checkout.orders().stream().filter(order -> sellerId.equals(order.sellerId()))
+                .findFirst().orElseThrow().id();
+        UUID unpaidId = checkout.orders().stream().filter(order -> !collectedId.equals(order.id()))
+                .findFirst().orElseThrow().id();
+        authenticate(sellerEmail, "USER");
+        orders.confirmOrder(collectedId);
+        authenticate(otherSellerEmail, "USER");
+        orders.confirmOrder(unpaidId);
+        authenticate(buyerEmail, "ADMIN");
+        for (UUID id : List.of(collectedId, unpaidId)) {
+            orders.startShipping(id);
+            orders.markDelivered(id);
+        }
+        orders.receivedCOD(collectedId);
+        var now = Instant.now();
+        tx.executeWithoutResult(status -> {
+            for (UUID id : List.of(collectedId, unpaidId)) {
+                em.find(Order.class, id).setDeliveredAt(now.minus(74, ChronoUnit.HOURS));
+            }
+        });
+
+        orders.autoCompleteDeliveredOrder(collectedId, now);
+        assertThat(orderStatus(collectedId)).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(orders.findOrdersDueForAutomaticCompletion(now)).doesNotContain(collectedId, unpaidId);
+
+        tx.executeWithoutResult(status ->
+                em.find(Order.class, collectedId).setPaidAt(now.minus(72, ChronoUnit.HOURS).minusSeconds(1)));
+        assertThat(orders.findOrdersDueForAutomaticCompletion(now)).contains(collectedId).doesNotContain(unpaidId);
+        orders.autoCompleteDeliveredOrder(collectedId, now);
+        orders.autoCompleteDeliveredOrder(unpaidId, now);
+        orders.autoCompleteDeliveredOrder(collectedId, now);
+
+        assertThat(orderStatus(collectedId)).isEqualTo(OrderStatus.COMPLETED);
+        assertThat(orderStatus(unpaidId)).isEqualTo(OrderStatus.DELIVERED);
+        tx.executeWithoutResult(status -> {
+            var completed = em.find(Order.class, collectedId);
+            assertThat(completed.getReturnDeadline()).isEqualTo(completed.getCompletedAt().plus(7, ChronoUnit.DAYS));
+            assertThat(em.find(Order.class, unpaidId).getReturnDeadline()).isNull();
+            assertThat(payments.findByCheckoutGroupId(checkout.id()).orElseThrow().getStatus())
+                    .isEqualTo(PaymentStatus.PENDING);
+        });
+        assertThat(fundsRepository.findById(collectedId).orElseThrow().getState()).isEqualTo(OrderFunds.State.HELD);
+        assertThat(balance(sellerId)).isZero();
+    }
+
+    @Test
+    void paysSellerOnceOnlyAfterReturnDeadline() {
+        UUID orderId = completePaidOnlineOrder();
+        fundsService.releaseIfDue(orderId, Instant.now());
+        assertThat(balance(sellerId)).isZero();
+        expireDisputeWindow(orderId);
+        assertThat(fundsRepository.findDueOrderIds(
+                OrderStatus.COMPLETED, OrderFunds.State.HELD, Instant.now())).contains(orderId);
+
+        fundsService.releaseIfDue(orderId, Instant.now());
+        fundsService.releaseIfDue(orderId, Instant.now());
+
+        assertThat(balance(sellerId)).isEqualByComparingTo("10");
+        assertThat(balance(buyerId)).isZero();
+        assertThat(fundsRepository.findById(orderId).orElseThrow().getState()).isEqualTo(OrderFunds.State.CAPTURED);
+    }
+
+    @Test
+    void refundsBuyerOnceWhileReleaseJobRuns() throws Exception {
+        UUID orderId = completePaidOnlineOrder();
+        UUID disputeId = openDispute(orderId);
+        expireDisputeWindow(orderId);
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var release = executor.submit(() -> {
+                start.await();
+                fundsService.releaseIfDue(orderId, Instant.now());
+                return null;
+            });
+            var refund = executor.submit(() -> {
+                start.await();
+                approveDispute(disputeId);
+                return null;
+            });
+            start.countDown();
+            release.get(15, TimeUnit.SECONDS);
+            refund.get(15, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThatThrownBy(() -> approveDispute(disputeId)).isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.DISPUTE_INVALID_STATE);
+        assertThat(balance(buyerId)).isEqualByComparingTo("10");
+        assertThat(balance(sellerId)).isZero();
+        assertThat(walletTransactions.existsByIdempotencyKey("order-payout:" + orderId)).isFalse();
+        assertThat(fundsRepository.findById(orderId).orElseThrow().getState()).isEqualTo(OrderFunds.State.REFUNDED);
+        assertThat(orderStatus(orderId)).isEqualTo(OrderStatus.REFUNDED);
+    }
+
+    @Test
+    void keepsLegacyDisputeOpenWhenFundsNeedReconciliation() {
+        UUID orderId = completePaidOnlineOrder();
+        fundsRepository.deleteById(orderId);
+        UUID disputeId = openDispute(orderId);
+
+        assertThatThrownBy(() -> approveDispute(disputeId)).isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        assertThat(disputeRepository.findById(disputeId).orElseThrow().getStatus()).isEqualTo(DisputeStatus.OPEN);
+        assertThat(orderStatus(orderId)).isEqualTo(OrderStatus.DISPUTED);
+        assertThat(balance(buyerId)).isZero();
+    }
+
+    private UUID completePaidOnlineOrder() {
+        var checkout = create(PaymentMethod.ONLINE_BANKING, List.of(productIds.get(0)));
+        transferService.process(incoming(checkout.id()));
+        UUID orderId = checkout.orders().get(0).id();
+        authenticate(buyerEmail, "ADMIN");
+        orders.startShipping(orderId);
+        orders.markDelivered(orderId);
+        assertThat(orderStatus(orderId)).isEqualTo(OrderStatus.DELIVERED);
+        authenticate(buyerEmail, "USER");
+        orders.confirmReceivedByBuyer(orderId);
+        return orderId;
+    }
+
+    private UUID openDispute(UUID orderId) {
+        authenticate(buyerEmail, "USER");
+        return disputes.createDispute(new DisputeCreationRequest(
+                orderId, DisputeReason.DAMAGED, "Item received damaged", List.of())).id();
+    }
+
+    private void approveDispute(UUID disputeId) {
+        authenticate(otherSellerEmail, "ADMIN");
+        try {
+            disputes.giveDecisionForDispute(disputeId, new ReviewDisputeRequest(DisputeDecision.APPROVE, "Refund approved"));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private void expireDisputeWindow(UUID orderId) {
+        tx.executeWithoutResult(status -> em.find(Order.class, orderId)
+                .setReturnDeadline(Instant.now().minusSeconds(1)));
+    }
+
+    private BigDecimal balance(UUID userId) {
+        return wallets.findByUserId(userId).map(wallet -> wallet.getAvailableBalance()).orElse(BigDecimal.ZERO);
+    }
+
+    private OrderStatus orderStatus(UUID orderId) {
+        return tx.execute(status -> em.find(Order.class, orderId).getStatus());
     }
 
     @Test void twoBuyersCannotReserveTheSameProduct() throws Exception {
@@ -243,8 +515,12 @@ class CheckoutPaymentIntegrationTest {
         finally { SecurityContextHolder.clearContext(); }
     }
     private CheckoutResponse create(PaymentMethod method,List<UUID> ids) {
+        return create(method, ids, null);
+    }
+
+    private CheckoutResponse create(PaymentMethod method, List<UUID> ids, String voucherCode) {
         var result=checkoutService.createCheckoutGroup(new CheckoutGroupRequest(ids.stream()
-                .map(id->new OrderItemRequest(id,null)).toList(),"Checkout test","0901234567","Test address",method,null));
+                .map(id->new OrderItemRequest(id,null)).toList(),"Checkout test","0901234567","Test address",method,null,voucherCode));
         checkoutIds.add(result.id()); return result;
     }
     private User user() {

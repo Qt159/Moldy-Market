@@ -15,13 +15,23 @@ import com.moldy.moldymarket.appraisal.invitation.repository.AppraisalInvitation
 import com.moldy.moldymarket.appraisal.request.entity.AppraisalRequest;
 import com.moldy.moldymarket.appraisal.request.entity.AppraisalRequestStatus;
 import com.moldy.moldymarket.appraisal.request.repository.AppraisalRequestRepository;
+import com.moldy.moldymarket.appraisal.request.service.AppraisalRequestService;
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.product.entity.ProductStatus;
+import com.moldy.moldymarket.product.repository.ProductRepository;
+import com.moldy.moldymarket.security.PermissionConstants;
+import com.moldy.moldymarket.store.service.StoreAccessGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
 @Service
@@ -34,10 +44,30 @@ public class AppraisalAssignmentService {
     private final AppraiserApplicationRepository applicationRepository;
     private final AppraisalInvitationRepository invitationRepository;
     private final AppraisalAssignmentMapper assignmentMapper;
+    private final AppraisalRequestService requestService;
+    private final ProductRepository productRepository;
+    private final StoreAccessGuard storeAccessGuard;
 
     // TODO: Inject service của module Chat khi thống nhất API tạo conversation.
     private final AppraisalConversationService conversationService;
     private final ApplicationEventPublisher events;
+
+    @Transactional
+    public AppraisalAssignmentResponse claim(UUID requestId, UUID appraiserId) {
+        AppraisalRequest request = requestRepository.findByIdForUpdate(requestId)
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND));
+        if (!request.isOpen() || (request.getDeadline() != null && !request.getDeadline().isAfter(Instant.now()))) {
+            throw new AppException(ErrorCode.DATA_CONFLICT, "The appraisal request is no longer open");
+        }
+        var product = productRepository.findById(request.getListingId())
+                .filter(listing -> listing.getStatus() == ProductStatus.PENDING_APPRAISAL && listing.belongsToStore())
+                .orElseThrow(() -> new AppException(ErrorCode.DATA_CONFLICT, "This request does not support direct claim"));
+        requestService.lockShopForNewAppraisal(product.getStoreId());
+        AppraisalAssignment assignment = new AppraisalAssignment(
+                requestId, request.getSellerId(), appraiserId, null, null,
+                AppraisalSourceType.DIRECT_CLAIM, BigDecimal.ZERO);
+        return createAssignment(request, assignment, null, appraiserId);
+    }
 
   
     @Transactional
@@ -106,10 +136,25 @@ public class AppraisalAssignmentService {
     private AppraisalAssignmentResponse createAssignment(
             AppraisalRequest request, AppraisalAssignment assignment,
             AppraiserApplication application, UUID actorId) {
+        if (!requestRepository.canAppraise(request.getId(), assignment.getAppraiserId())) {
+            throw new AccessDeniedException("The appraiser cannot appraise this listing");
+        }
         if (assignmentRepository.existsByAppraisalRequestId(request.getId())) {
             throw new RuntimeException(
                     "An assignment already exists for this request");
         }
+        boolean directClaim = assignment.getSourceType() == AppraisalSourceType.DIRECT_CLAIM;
+        if (directClaim) {
+            request.assign();
+            request.start();
+            assignment.start();
+            AppraisalAssignment savedAssignment = assignmentRepository.save(assignment);
+            events.publishEvent(new AppraisalAssignedEvent(
+                    savedAssignment.getId(), request.getId(), request.getSellerId(),
+                    savedAssignment.getAppraiserId(), actorId));
+            return assignmentMapper.toResponse(savedAssignment);
+        }
+        requestService.requireApplicationWorkflow(request);
 
         AppraisalAssignment savedAssignment =
                 assignmentRepository.save(assignment);
@@ -158,8 +203,10 @@ public class AppraisalAssignmentService {
     
     public Page<AppraisalAssignmentResponse> getSellerAssignments(
                             UUID sellerId, Pageable pageable) {
+        UUID storeId = storeAccessGuard.findAccessibleStoreId(sellerId, PermissionConstants.APPRAISAL_REQUEST_CREATE)
+                .orElse(null);
         return assignmentRepository
-                .findAllBySellerId(sellerId, pageable)
+                .findSellerAssignments(sellerId, storeId, pageable)
                 .map(assignmentMapper::toResponse);
     }
 
@@ -185,16 +232,18 @@ public class AppraisalAssignmentService {
     @Transactional
     public AppraisalAssignmentResponse cancel(
                         UUID assignmentId, UUID userId) {
-        AppraisalAssignment assignment = findAssignmentById(assignmentId);
+        AppraisalAssignment assignment = assignmentRepository.findByIdForUpdate(assignmentId)
+                .orElseThrow(() -> new RuntimeException("Appraisal assignment not found"));
 
         validateParticipant(assignment, userId);
 
         assignment.cancel();
 
-        AppraisalRequest request = findRequestById(
+        AppraisalRequest request = findRequestForUpdate(
                 assignment.getAppraisalRequestId());
 
         request.cancel();
+        requestService.releasePendingListing(request);
 
         return assignmentMapper.toResponse(assignment);
     }
@@ -226,7 +275,8 @@ public class AppraisalAssignmentService {
     }
 
     private void validateRequestOpen(AppraisalRequest request) {
-        if (request.getStatus() != AppraisalRequestStatus.OPEN) {
+        if (request.getStatus() != AppraisalRequestStatus.OPEN
+                || (request.getDeadline() != null && !request.getDeadline().isAfter(Instant.now()))) {
             throw new RuntimeException(
                     "Appraisal request is no longer open");
         }
@@ -242,11 +292,10 @@ public class AppraisalAssignmentService {
 
     private void validateParticipant(
             AppraisalAssignment assignment, UUID userId) {
-        boolean isSeller = assignment.getSellerId().equals(userId);
         boolean isAppraiser = assignment.getAppraiserId().equals(userId);
 
-        if (!isSeller && !isAppraiser) {
-            throw new RuntimeException(
+        if (!isAppraiser && !requestService.isSellerSide(assignment.getAppraisalRequestId(), userId)) {
+            throw new AccessDeniedException(
                     "You are not allowed to access this assignment");
         }
     }

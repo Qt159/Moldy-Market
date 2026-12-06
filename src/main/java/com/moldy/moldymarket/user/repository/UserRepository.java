@@ -1,5 +1,6 @@
 package com.moldy.moldymarket.user.repository;
 
+import com.moldy.moldymarket.security.refreshToken.entity.RefreshToken;
 import com.moldy.moldymarket.userrole.entity.UserRole;
 import jakarta.persistence.LockModeType;
 import org.mapstruct.control.MappingControl;
@@ -37,4 +38,12 @@ public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificat
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.id = :userId")
     Optional<User> findByIdForUpdate(@Param("userId") UUID userId);
+
+    @Query(value = "SELECT status FROM users WHERE id = :userId FOR UPDATE", nativeQuery = true)
+    Optional<String> findStatusForUpdate(@Param("userId") UUID userId);
+
+    @Query(value = "SELECT password_hash FROM users WHERE id = :userId FOR UPDATE", nativeQuery = true)
+    Optional<String> findPasswordHashForUpdate(@Param("userId") UUID userId);
+
+
 }

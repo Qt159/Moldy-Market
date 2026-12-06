@@ -23,7 +23,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.EnumMap;
 import java.util.List;
-import java.util.Locale;
+import com.moldy.moldymarket.common.util.LikePatternUtils;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
@@ -75,9 +75,7 @@ public class StoreOrderService {
             return PagedResponse.of(orders, content, pageable);
         }
 
-        String keywordPattern = trimmedKeyword.isEmpty()
-                ? null
-                : "%" + trimmedKeyword.toLowerCase(Locale.ROOT) + "%";
+        String keywordPattern = LikePatternUtils.toContainsPattern(trimmedKeyword);
         Instant fromInstant = fromDate == null ? null : fromDate.atStartOfDay().toInstant(ZoneOffset.UTC);
         Instant toInstant = toDate == null ? null : toDate.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
 

@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.user.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
@@ -44,6 +46,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class AdminUserServiceTest {
+    @Mock private AdminAuditService audit;
 
     @Mock private UserRepository userRepository;
     @Mock private UserRoleRepository userRoleRepository;

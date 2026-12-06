@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.appraiser.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+
 import com.moldy.moldymarket.appraiser.dto.response.AppraiserStatusResponse;
 import com.moldy.moldymarket.appraiser.entity.Appraiser;
 import com.moldy.moldymarket.appraiser.enums.AppraiserStatus;
@@ -33,6 +35,7 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class AppraiserServiceRoleGrantTest {
+    @Mock private AdminAuditService audit;
 
     @Mock private AppraiserRepository appraiserRepository;
     @Mock private AppraiserCategoryRepository appraiserCategoryRepository;
@@ -55,7 +58,8 @@ class AppraiserServiceRoleGrantTest {
                 appraiserMapper,
                 storedFileRepository,
                 roleRepository,
-                userRoleRepository
+                userRoleRepository,
+                audit
         );
     }
 

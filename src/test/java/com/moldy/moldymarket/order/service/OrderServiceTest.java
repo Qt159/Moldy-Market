@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.order.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
@@ -18,7 +20,7 @@ import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.product.repository.ProductRepository;
 import com.moldy.moldymarket.product.entity.*;
 import com.moldy.moldymarket.cart.service.CartService;
-import com.moldy.moldymarket.store.repository.StoreRepository;
+import com.moldy.moldymarket.offer.repository.OfferRepository;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.voucher.service.VoucherService;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,11 +45,12 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class OrderServiceTest {
+    @Mock private AdminAuditService audit;
     @Mock CheckoutGroupRepository checkoutRepository;
     @Mock PaymentRepository paymentRepository;
     @Mock ProductRepository productRepository;
     @Mock CartService cartService;
-    @Mock StoreRepository storeRepository;
+    @Mock OfferRepository offerRepository;
 
     @Mock
     private OrderRepository orderRepository;
@@ -63,6 +66,9 @@ class OrderServiceTest {
 
     @Mock
     private VoucherService voucherService;
+
+    @Mock
+    private OrderFundsService orderFundsService;
 
     @InjectMocks
     private OrderService orderService;
@@ -151,8 +157,8 @@ class OrderServiceTest {
     }
 
     @Test
-    @DisplayName("should mark order as COMPLETED when received COD on DELIVERED order")
-    void should_completeOrder_when_receivedCodOnDeliveredOrder() {
+    @DisplayName("should record COD payment and keep a delivered order waiting for confirmation")
+    void should_recordPayment_when_receivedCodOnDeliveredOrder() {
         // Arrange
         stubCodCheckout();
         when(orderMapper.toResponse(sampleOrder)).thenReturn(mock(OrderResponse.class));
@@ -161,7 +167,10 @@ class OrderServiceTest {
         OrderResponse response = orderService.receivedCOD(orderId);
 
         // Assert
-        assertThat(sampleOrder.getStatus()).isEqualTo(OrderStatus.COMPLETED);
+        assertThat(response).isNotNull();
+        assertThat(sampleOrder.getStatus()).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(sampleOrder.getPaidAt()).isNotNull();
+        assertThat(sampleOrder.getReturnDeadline()).isNull();
     }
 
     @Test

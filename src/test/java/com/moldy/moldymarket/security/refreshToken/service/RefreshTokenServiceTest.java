@@ -6,10 +6,14 @@ import com.moldy.moldymarket.security.jwt.JwtProperties;
 import com.moldy.moldymarket.security.refreshToken.entity.RefreshToken;
 import com.moldy.moldymarket.security.refreshToken.repository.RefreshTokenRepository;
 import com.moldy.moldymarket.user.entity.User;
+import com.moldy.moldymarket.user.entity.UserStatus;
+import com.moldy.moldymarket.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -30,13 +34,16 @@ class RefreshTokenServiceTest {
     @Mock
     private RefreshTokenRepository refreshTokenRepository;
 
+    @Mock
+    private UserRepository userRepository;
+
     private RefreshTokenService refreshTokenService;
     private User sampleUser;
 
     @BeforeEach
     void setUp() {
         JwtProperties jwtProperties = new JwtProperties("secretKey12345678901234567890123456789012", 900000, 2592000000L);
-        refreshTokenService = new RefreshTokenService(refreshTokenRepository, jwtProperties);
+        refreshTokenService = new RefreshTokenService(refreshTokenRepository, jwtProperties, userRepository);
 
         sampleUser = new User();
         sampleUser.setId(UUID.randomUUID());
@@ -46,6 +53,7 @@ class RefreshTokenServiceTest {
     @Test
     @DisplayName("should issue new raw refresh token and persist hash")
     void should_issueToken_when_userProvided() {
+        stubAccountStatus(UserStatus.ACTIVE);
         // Act
         String rawToken = refreshTokenService.issueToken(sampleUser);
 
@@ -65,15 +73,14 @@ class RefreshTokenServiceTest {
     @DisplayName("should rotate valid refresh token, revoking old and issuing new")
     void should_rotateToken_when_tokenIsValid() {
         // Arrange
-        String rawToken = refreshTokenService.issueToken(sampleUser);
-        reset(refreshTokenRepository);
+        String rawToken = "existing-session";
 
         RefreshToken existing = new RefreshToken(
                 sampleUser,
                 "some-hash",
                 Instant.now().plus(7, ChronoUnit.DAYS)
         );
-        when(refreshTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(existing));
+        stubExistingToken(existing);
 
         // Act
         RefreshTokenService.RotationResult result = refreshTokenService.rotate(rawToken);
@@ -84,14 +91,17 @@ class RefreshTokenServiceTest {
         assertThat(result.newRawToken()).isNotBlank().isNotEqualTo(rawToken);
         assertThat(existing.isRevoked()).isTrue();
 
-        verify(refreshTokenRepository, times(2)).save(any(RefreshToken.class));
+        ArgumentCaptor<RefreshToken> replacement = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenRepository).save(replacement.capture());
+        assertThat(replacement.getValue().getTokenHash()).isEqualTo(existing.getReplacedByTokenHash());
+        assertThat(replacement.getValue().isRevoked()).isFalse();
     }
 
     @Test
     @DisplayName("should throw REFRESH_TOKEN_INVALID when token not found in database")
     void should_throwRefreshTokenInvalid_when_tokenNotFound() {
         // Arrange
-        when(refreshTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.empty());
+        when(refreshTokenRepository.findUserIdByTokenHash(anyString())).thenReturn(Optional.empty());
 
         // Act & Assert
         assertThatThrownBy(() -> refreshTokenService.rotate("unknown-raw-token"))
@@ -112,14 +122,15 @@ class RefreshTokenServiceTest {
         );
         revokedToken.revoke("replaced-by-hash");
 
-        when(refreshTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(revokedToken));
+        stubExistingToken(revokedToken);
 
         // Act & Assert
         assertThatThrownBy(() -> refreshTokenService.rotate("reused-token"))
-                .isInstanceOf(AppException.class)
+                .isInstanceOf(RefreshTokenService.SessionRevokedException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.REFRESH_TOKEN_REUSED);
 
         verify(refreshTokenRepository).revokeAllActiveByUserId(sampleUser.getId());
+        verify(refreshTokenRepository, never()).save(any());
     }
 
     @Test
@@ -132,12 +143,41 @@ class RefreshTokenServiceTest {
                 Instant.now().minus(1, ChronoUnit.DAYS)
         );
 
-        when(refreshTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(expiredToken));
+        stubExistingToken(expiredToken);
 
         // Act & Assert
         assertThatThrownBy(() -> refreshTokenService.rotate("expired-token"))
                 .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.REFRESH_TOKEN_EXPIRED);
+
+        verify(refreshTokenRepository, never()).save(any());
+        verify(refreshTokenRepository, never()).revokeAllActiveByUserId(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"LOCKED, ACCOUNT_LOCKED", "PENDING_VERIFICATION, ACCOUNT_DISABLED"})
+    void should_refuseToIssueTokenForInactiveAccount(UserStatus status, ErrorCode errorCode) {
+        stubAccountStatus(status);
+
+        assertThatThrownBy(() -> refreshTokenService.issueToken(sampleUser))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", errorCode);
+
+        verifyNoInteractions(refreshTokenRepository);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"LOCKED, ACCOUNT_LOCKED", "PENDING_VERIFICATION, ACCOUNT_DISABLED"})
+    void should_refuseToRotateTokenForInactiveAccount(UserStatus status, ErrorCode errorCode) {
+        when(refreshTokenRepository.findUserIdByTokenHash(anyString())).thenReturn(Optional.of(sampleUser.getId()));
+        stubAccountStatus(status);
+
+        assertThatThrownBy(() -> refreshTokenService.rotate("existing-session"))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", errorCode);
+
+        verify(refreshTokenRepository, never()).findByTokenHash(anyString());
+        verify(refreshTokenRepository, never()).save(any());
     }
 
     @Test
@@ -167,5 +207,15 @@ class RefreshTokenServiceTest {
 
         // Assert
         verify(refreshTokenRepository).revokeAllActiveByUserId(sampleUser.getId());
+    }
+
+    private void stubAccountStatus(UserStatus status) {
+        when(userRepository.findStatusForUpdate(sampleUser.getId())).thenReturn(Optional.of(status.name()));
+    }
+
+    private void stubExistingToken(RefreshToken token) {
+        when(refreshTokenRepository.findUserIdByTokenHash(anyString())).thenReturn(Optional.of(sampleUser.getId()));
+        stubAccountStatus(UserStatus.ACTIVE);
+        when(refreshTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(token));
     }
 }

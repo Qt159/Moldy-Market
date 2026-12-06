@@ -25,6 +25,8 @@ class StompAuthorizationRegressionTest {
         when(jwt.extractUserId("test-token")).thenReturn(userId);
         var user = mock(com.moldy.moldymarket.security.user.CustomUserDetails.class);
         when(user.isEnabled()).thenReturn(true); when(user.isAccountNonLocked()).thenReturn(true);
+        doReturn(List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("CHAT_SEND")))
+                .when(user).getAuthorities();
         when(users.loadUserById(userId)).thenReturn(user);
         attributes = new HashMap<>();
         var headers = StompHeaderAccessor.create(StompCommand.CONNECT);
