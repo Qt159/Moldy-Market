@@ -16,6 +16,7 @@ public enum ErrorCode {
     DISPUTE_ALREADY_OPEN("DISPUTE_004", "A dispute is already open for this order", HttpStatus.CONFLICT),
     DISPUTE_INVALID_STATE("DISPUTE_005", "The dispute is no longer open", HttpStatus.CONFLICT),
     DISPUTE_EXISTED("DISPUTE_006", "Dispute request is existed", HttpStatus.CONFLICT),
+    ORDER_FUNDS_RECONCILIATION_REQUIRED("DISPUTE_007", "Order funds require manual reconciliation", HttpStatus.CONFLICT),
     INVALID_REFUND_STATE("REFUND_001", "Refund state is invalid", HttpStatus.BAD_REQUEST),
     REFUND_NOT_EXISTED("REFUND_002", "Refund is not existed", HttpStatus.NOT_FOUND),
     REFUND_NOT_IMPLEMENTED("REFUND_001", "Refund processing is not available yet", HttpStatus.NOT_IMPLEMENTED),
@@ -83,6 +84,10 @@ public enum ErrorCode {
     CATEGORY_NAME_ALREADY_EXISTS("CAT_007", "Category name already exists under the same parent", HttpStatus.CONFLICT),
 
     // ==================== PRODUCT ====================
+    PRODUCT_REPORT_NOT_FOUND("REPORT_001", "Product report not found", HttpStatus.NOT_FOUND),
+    PRODUCT_REPORT_DUPLICATE("REPORT_002", "You already have a pending report for this listing", HttpStatus.CONFLICT),
+    PRODUCT_REPORT_OWN("REPORT_003", "You cannot report your own listing", HttpStatus.FORBIDDEN),
+    PRODUCT_REPORT_RESOLVED("REPORT_004", "The report is already resolved", HttpStatus.CONFLICT),
     PRODUCT_NOT_FOUND("PROD_001", "Product not found", HttpStatus.NOT_FOUND),
     PRODUCT_ACCESS_DENIED("PROD_002", "You do not have access to this product", HttpStatus.FORBIDDEN),
     PRICING_STRATEGY_NOT_SUPPORTED("PROD_003", "This pricing strategy is not supported yet", HttpStatus.BAD_REQUEST),
@@ -95,6 +100,7 @@ public enum ErrorCode {
     PRODUCT_NOT_ACTIVE("PROD_010", "Product is not active", HttpStatus.BAD_REQUEST),
     INVALID_PRODUCT("PROD_011", "Product is invalid", HttpStatus.BAD_REQUEST),
     PRODUCT_RESERVED("PROD_012", "Product is reserved by another checkout", HttpStatus.CONFLICT),
+    PRODUCT_CATALOG_VARIANT_INVALID("PROD_013", "Catalog variant does not belong to the product category", HttpStatus.BAD_REQUEST),
 
 
     // ==================== NOTIFICATION ====================
@@ -113,6 +119,7 @@ public enum ErrorCode {
     VOUCHER_NOT_APPLICABLE("VOUCHER_005", "Voucher is not applicable", HttpStatus.UNPROCESSABLE_ENTITY),
     VOUCHER_MINIMUM_ORDER_NOT_MET("VOUCHER_006", "Minimum order value is not met", HttpStatus.UNPROCESSABLE_ENTITY),
     VOUCHER_STORE_MISMATCH("VOUCHER_007", "Voucher belongs to another store", HttpStatus.UNPROCESSABLE_ENTITY),
+    VOUCHER_ALREADY_USED("VOUCHER_008", "This account has already used or reserved the voucher", HttpStatus.CONFLICT),
     VOUCHER_OUT_OF_STOCK("VOUCHER_004", "Voucher is out of stock", HttpStatus.UNPROCESSABLE_ENTITY),
 
     // ==================== CATEGORY ====================
@@ -206,6 +213,8 @@ public enum ErrorCode {
     APPRAISER_CATEGORY_NOT_FOUND("APPRAISER_006", "One or more categories not found", HttpStatus.NOT_FOUND),
     APPRAISER_STATUS_INVALID_FOR_UPDATE("APPRAISER_007", "Appraiser status is invalid for this operation", HttpStatus.BAD_REQUEST),
     APPRAISER_PROFILE_NOT_FOUND("APPRAISER_008", "Appraiser profile not found", HttpStatus.NOT_FOUND),
+    APPRAISAL_SHOP_COOLDOWN("APPRAISAL_001", "The shop is temporarily paused from requesting appraisals", HttpStatus.CONFLICT),
+    APPRAISAL_LISTING_DETAILS_REQUIRED("APPRAISAL_002", "Appraisal requires product photos and a description", HttpStatus.BAD_REQUEST),
 
     // ==================== WISHLIST ====================
     WISHLIST_ITEM_NOT_FOUND("WISHLIST_001", "Wishlist item not found", HttpStatus.NOT_FOUND),

@@ -3,6 +3,7 @@ package com.moldy.moldymarket.notification.factory;
 import com.moldy.moldymarket.appraisal.report.event.AppraisalReportSubmittedEvent;
 import com.moldy.moldymarket.dispute.event.DisputeStatusChangedEvent;
 import com.moldy.moldymarket.dispute.enums.DisputeStatus;
+import com.moldy.moldymarket.offer.event.OfferEvent;
 import com.moldy.moldymarket.order.event.OrderCreatedEvent;
 import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
 import com.moldy.moldymarket.user.entity.User;
@@ -95,6 +96,36 @@ public class NotificationEventFactory {
                 locked ? NotificationType.ACCOUNT_LOCKED : NotificationType.ACCOUNT_UNLOCKED,
                 "USER", event.userId().toString(), event.historyId().toString(), true,
                 locked ? "Tài khoản của bạn đã bị khóa" : "Tài khoản của bạn đã được mở khóa", content));
+    }
+
+    public List<NotificationEvent> from(OfferEvent event) {
+        if (event == null || event.offer() == null || event.offer().getId() == null
+                || event.recipientId() == null || event.status() == null) return List.of();
+
+        var offer = event.offer();
+        NotificationType type = switch (event.status()) {
+            case PENDING -> offer.getPreviousOfferId() == null
+                    ? NotificationType.OFFER_RECEIVED : NotificationType.OFFER_COUNTERED;
+            case ACCEPTED -> NotificationType.OFFER_ACCEPTED;
+            case REJECTED -> NotificationType.OFFER_REJECTED;
+            case CANCELLED -> NotificationType.OFFER_CANCELLED;
+            case EXPIRED -> NotificationType.OFFER_EXPIRED;
+            case SUPERSEDED -> null;
+        };
+        if (type == null) return List.of();
+
+        String title = switch (type) {
+            case OFFER_RECEIVED -> "Bạn có đề nghị trả giá mới";
+            case OFFER_COUNTERED -> "Đối phương vừa đề xuất mức giá mới";
+            case OFFER_ACCEPTED -> "Đề nghị trả giá đã được chấp nhận";
+            case OFFER_REJECTED -> "Đề nghị trả giá bị từ chối";
+            case OFFER_CANCELLED -> "Đề nghị trả giá đã bị hủy";
+            case OFFER_EXPIRED -> "Đề nghị trả giá đã hết hạn";
+            default -> "Cập nhật thương lượng giá";
+        };
+        return List.of(create(event.recipientId(), "OfferStatusChanged", type, "OFFER",
+                offer.getId().toString(), offer.getId() + ":" + event.status(), false,
+                title, "Mức giá thương lượng: " + offer.getPrice() + " VND."));
     }
 
     private NotificationEvent create(UUID recipient, String eventType, NotificationType type, String referenceType,

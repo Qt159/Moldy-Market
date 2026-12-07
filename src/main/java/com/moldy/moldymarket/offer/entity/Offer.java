@@ -179,6 +179,12 @@ public class Offer {
         this.checkoutGroupId = checkoutGroupId;
     }
 
+    public void unlinkCheckoutGroup(UUID checkoutId, Instant now) {
+        if (status != OfferStatus.ACCEPTED || !checkoutId.equals(checkoutGroupId)) return;
+        checkoutGroupId = null;
+        expireAccepted(now);
+    }
+
     // Hết hạn offer ACCEPTED nếu Buyer không checkout trước acceptedExpiresAt
     public void expireAccepted(Instant now) {
         if (this.status != OfferStatus.ACCEPTED || this.checkoutGroupId != null) {

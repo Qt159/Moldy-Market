@@ -21,6 +21,8 @@ public interface AppraiserRepository extends JpaRepository<Appraiser, UUID> {
 
     Page<Appraiser> findByStatus(AppraiserStatus status, Pageable pageable);
 
+    List<Appraiser> findAllByStatusIn(List<AppraiserStatus> statuses);
+
     @Query("""
         SELECT a
         FROM Appraiser a

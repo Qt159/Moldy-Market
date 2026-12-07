@@ -33,6 +33,9 @@ build/
 .vscode/
 
 # Environment variables
+node_modules/
+.checkout-integration-backup-*/
+*.log
 .env
 .env.*
 !.env.example

@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.order.service;
 
+import com.moldy.moldymarket.offer.repository.OfferRepository;
+
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderItem;
@@ -39,6 +41,7 @@ class CheckoutExpirationServiceTest {
     @Mock PaymentRepository paymentRepository;
     @Mock ProductRepository productRepository;
     @Mock VoucherService voucherService;
+    @Mock OfferRepository offerRepository;
     @InjectMocks CheckoutExpirationService service;
 
     private final UUID checkoutId = UUID.randomUUID();

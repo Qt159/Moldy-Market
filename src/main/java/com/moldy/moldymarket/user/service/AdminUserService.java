@@ -1,5 +1,8 @@
 package com.moldy.moldymarket.user.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditEntry.Action;
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.response.PagedResponse;
@@ -68,6 +71,7 @@ public class AdminUserService {
     RefreshTokenService refreshTokenService;
     ApplicationEventPublisher applicationEventPublisher;
     StoreService storeService;
+    AdminAuditService audit;
 
     @Transactional(readOnly = true)
     public PagedResponse<AdminUserSummaryResponse> searchUsers(AdminUserFilter filter, Pageable pageable){
@@ -156,8 +160,7 @@ public class AdminUserService {
         }
 
         recordAndPublish(targetUser.getId(), UserStatus.ACTIVE, UserStatus.LOCKED, cleanReason, actor.getId(), until, now);
-
-
+        audit.record(actor.getId(), Action.USER_LOCK, userId, UserStatus.ACTIVE, UserStatus.LOCKED);
         return toDetail(targetUser, roles, actor.getId());
     }
 
@@ -179,8 +182,10 @@ public class AdminUserService {
         userRepository.save(targetUser);
         reopenStoreIfAutoBlocked(targetUser.getId());
 
-        String cleanNote = (request.note() == null || request.note().isBlank()) ? null : request.note().trim();
+        String cleanNote = (request == null || request.note() == null || request.note().isBlank())
+                ? null : request.note().trim();
         recordAndPublish(targetUser.getId(), UserStatus.LOCKED, UserStatus.ACTIVE, cleanNote, actor.getId(), null, now);
+        audit.record(actor.getId(), Action.USER_UNLOCK, userId, UserStatus.LOCKED, UserStatus.ACTIVE);
         return toDetail(targetUser, loadRoles(List.of(userId)).getOrDefault(userId, List.of()), actor.getId());
     }
 

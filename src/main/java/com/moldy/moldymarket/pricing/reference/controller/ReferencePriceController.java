@@ -32,8 +32,10 @@ public class ReferencePriceController {
             description = "Admin lấy danh sách giá tham chiếu theo phân trang")
     @GetMapping("/api/admin/reference-prices")
     public ResponseEntity<ApiResponse<Page<ReferencePriceResponse>>> getAllReferencePrices(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) UUID categoryId,
             Pageable pageable) {
-        Page<ReferencePriceResponse> responses = referencePriceService.getAllReferencePrices(pageable);
+        Page<ReferencePriceResponse> responses = referencePriceService.getAllReferencePrices(keyword, categoryId, pageable);
         return ResponseEntity.ok(ApiResponse.success("Reference prices retrieved", responses));
     }
 

@@ -6,14 +6,15 @@ import com.moldy.moldymarket.order.entity.CheckoutGroup;
 import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.service.CheckoutGroupService;
+import com.moldy.moldymarket.payment.entity.PaymentTransaction;
 import com.moldy.moldymarket.payment.enums.MatchStatus;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
+import com.moldy.moldymarket.payment.enums.TransferType;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
 import com.moldy.moldymarket.payment.repository.PaymentTransactionRepository;
 import com.moldy.moldymarket.payment.service.PaymentTransactionService;
 import com.moldy.moldymarket.payment.webhook.IncomingTransfer;
-import com.moldy.moldymarket.payment.enums.TransferType;
 import com.moldy.moldymarket.product.entity.Product;
 import com.moldy.moldymarket.product.entity.ProductCondition;
 import com.moldy.moldymarket.product.entity.ProductStatus;
@@ -28,6 +29,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -36,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -44,6 +48,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Integration test for payment idempotency and concurrent callback processing.
@@ -51,7 +56,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(properties = {
         "checkout.expiration.enabled=false",
-        "sePay.webhook.secret-key=payment-idempotency-test-secret"
+        "sePay.webhook.secret-key=payment-idempotency-test-secret",
+        "sePay.bank.account=test-account",
+        "notifications.outbox.enabled=false"
 })
 @AutoConfigureMockMvc
 class PaymentIdempotencyIntegrationTest {
@@ -65,7 +72,9 @@ class PaymentIdempotencyIntegrationTest {
 
     TransactionTemplate tx;
     UUID buyerId, sellerId;
-    UUID productId;
+    UUID productId, checkoutId;
+    String buyerEmail;
+    List<String> transferIds = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -75,6 +84,7 @@ class PaymentIdempotencyIntegrationTest {
             var buyer = createUser("buyer-" + UUID.randomUUID() + "@test.local");
             var seller = createUser("seller-" + UUID.randomUUID() + "@test.local");
             buyerId = buyer.getId();
+            buyerEmail = buyer.getEmail();
             sellerId = seller.getId();
 
             // Create test product
@@ -95,28 +105,29 @@ class PaymentIdempotencyIntegrationTest {
             productId = product.getId();
             em.flush();
         });
-        authenticate(buyerId, "USER");
+        authenticate(buyerEmail, "USER");
     }
 
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
         tx.executeWithoutResult(status -> {
-            // Clean up test data
-            em.createQuery("delete from Payment p where p.checkoutGroup.id in " +
-                    "(select c.id from CheckoutGroup c where c.id in " +
-                    "(select o.checkoutGroup.id from Order o where o.buyerId = :buyerId))")
-                    .setParameter("buyerId", buyerId)
-                    .executeUpdate();
-
-            em.createQuery("delete from Order o where o.buyerId = :buyerId")
-                    .setParameter("buyerId", buyerId)
-                    .executeUpdate();
-
-            em.createQuery("delete from CheckoutGroup c where c.id in " +
-                    "(select o.checkoutGroup.id from Order o where o.buyerId = :buyerId)")
-                    .setParameter("buyerId", buyerId)
-                    .executeUpdate();
+            if (checkoutId != null) {
+                em.createQuery("delete from OrderFunds f where f.orderId in (select o.id from Order o where o.checkoutGroup.id = :checkoutId)")
+                        .setParameter("checkoutId", checkoutId).executeUpdate();
+                em.createQuery("delete from Payment p where p.checkoutGroupId = :checkoutId")
+                        .setParameter("checkoutId", checkoutId).executeUpdate();
+                em.createQuery("delete from OrderItem i where i.order.checkoutGroup.id = :checkoutId")
+                        .setParameter("checkoutId", checkoutId).executeUpdate();
+                em.createQuery("delete from Order o where o.checkoutGroup.id = :checkoutId")
+                        .setParameter("checkoutId", checkoutId).executeUpdate();
+                em.createQuery("delete from CheckoutGroup c where c.id = :checkoutId")
+                        .setParameter("checkoutId", checkoutId).executeUpdate();
+            }
+            if (!transferIds.isEmpty()) {
+                em.createQuery("delete from PaymentTransaction p where p.provider = 'sepay' and p.externalId in :ids")
+                        .setParameter("ids", transferIds).executeUpdate();
+            }
 
             em.createQuery("delete from Product p where p.id = :productId")
                     .setParameter("productId", productId)
@@ -131,75 +142,22 @@ class PaymentIdempotencyIntegrationTest {
         });
     }
 
-    /**
-     * Test: Concurrent duplicate payment callbacks should be idempotent
-     * - Two callbacks with same external ID arrive concurrently
-     * - Only one should mark payment as SUCCESSFUL
-     * - Other should mark as DUPLICATE with MatchStatus.DUPLICATE
-     * - Wallet balance should be correct (no double credit)
-     * - Escrow should only be released once
-     */
     @Test
     void duplicatePaymentCallbacks_ShouldBeIdempotent() throws Exception {
-        // Create checkout
-        var checkout = createCheckout(PaymentMethod.ONLINE_BANKING);
-        UUID checkoutId = checkout.id();
-        String paymentCode = tx.execute(status ->
-                paymentRepository.findByCheckoutGroupId(checkoutId)
-                        .orElseThrow()
-                        .getPaymentCode()
-        );
+        createCheckout(PaymentMethod.ONLINE_BANKING);
+        var incomingTransfer = incoming("idempotency-test-");
+        String externalId = incomingTransfer.externalId();
 
-        // Create incoming payment transfer
-        String externalId = "idempotency-test-" + UUID.randomUUID();
-        BigDecimal amount = BigDecimal.valueOf(100);
-        var incomingTransfer = new IncomingTransfer(
-                "sepay",
-                externalId,
-                Instant.now(),
-                "test-account",
-                "test-bank",
-                null,
-                paymentCode,
-                null,
-                paymentCode,
-                TransferType.IN,
-                amount,
-                null,
-                "{}"
-        );
-
-        // Process same payment callback concurrently
         ExecutorService executor = Executors.newFixedThreadPool(2);
-        CountDownLatch startLatch = new CountDownLatch(1);
         try {
-            var future1 = executor.submit(() -> {
-                try {
-                    startLatch.await();
-                    paymentTransactionService.process(incomingTransfer);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-
-            var future2 = executor.submit(() -> {
-                try {
-                    startLatch.await();
-                    paymentTransactionService.process(incomingTransfer);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-
-            // Release both threads at same time
+            CountDownLatch startLatch = new CountDownLatch(1);
+            var first = executor.submit(() -> processAfterStart(startLatch, incomingTransfer));
+            var second = executor.submit(() -> processAfterStart(startLatch, incomingTransfer));
             startLatch.countDown();
-
-            // Wait for completion
-            future1.get(10, TimeUnit.SECONDS);
-            future2.get(10, TimeUnit.SECONDS);
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
         } finally {
-            executor.shutdown();
-            executor.awaitTermination(10, TimeUnit.SECONDS);
+            executor.shutdownNow();
         }
 
         // Verify idempotency
@@ -210,7 +168,7 @@ class PaymentIdempotencyIntegrationTest {
             var transaction = transactions.get(0);
             assertThat(transaction.getMatchStatus())
                     .as("First transaction should be MATCHED")
-                    .isIn(MatchStatus.MATCHED, MatchStatus.DUPLICATE);
+                    .isEqualTo(MatchStatus.MATCHED);
 
             // Checkout should be in PAID state
             var group = em.find(CheckoutGroup.class, checkoutId);
@@ -246,8 +204,7 @@ class PaymentIdempotencyIntegrationTest {
     @Test
     void latePaymentCallback_ShouldNotProcess() {
         // Create checkout
-        var checkout = createCheckout(PaymentMethod.ONLINE_BANKING);
-        UUID checkoutId = checkout.id();
+        createCheckout(PaymentMethod.ONLINE_BANKING);
 
         // Expire the checkout
         tx.executeWithoutResult(status ->
@@ -257,31 +214,7 @@ class PaymentIdempotencyIntegrationTest {
                         .executeUpdate()
         );
 
-        // Try to process payment
-        String paymentCode = tx.execute(status ->
-                paymentRepository.findByCheckoutGroupId(checkoutId)
-                        .orElseThrow()
-                        .getPaymentCode()
-        );
-
-        String externalId = "late-payment-" + UUID.randomUUID();
-        var incomingTransfer = new IncomingTransfer(
-                "sepay",
-                externalId,
-                Instant.now(),
-                "test-account",
-                "test-bank",
-                null,
-                paymentCode,
-                null,
-                paymentCode,
-                TransferType.IN,
-                BigDecimal.valueOf(100),
-                null,
-                "{}"
-        );
-
-        paymentTransactionService.process(incomingTransfer);
+        paymentTransactionService.process(incoming("late-payment-"));
 
         // Verify checkout remains EXPIRED
         tx.executeWithoutResult(status -> {
@@ -298,57 +231,62 @@ class PaymentIdempotencyIntegrationTest {
         });
     }
 
-    /**
-     * Test: Duplicate UNIQUE constraint on external_id should prevent duplicate inserts
-     */
     @Test
-    void paymentTransaction_ShouldHaveUniqueConstraintOnExternalId() {
+    void paymentTransaction_ShouldHaveUniqueConstraintOnProviderAndExternalId() {
         String externalId = "unique-constraint-test-" + UUID.randomUUID();
+        transferIds.add(externalId);
 
-        tx.executeWithoutResult(status -> {
-            var transactions = paymentTransactionRepository.findByExternalId(externalId);
-            assertThat(transactions)
-                    .as("No transaction should exist initially")
-                    .isEmpty();
-        });
+        tx.executeWithoutResult(status -> insertTransfer(externalId));
 
-        // Create first transaction
-        tx.executeWithoutResult(status -> {
-            em.createNativeQuery(
-                    "INSERT INTO payment_transactions (id, provider, external_id, match_status, created_at) " +
-                    "VALUES (:id, :provider, :externalId, :status, :createdAt)")
-                    .setParameter("id", UUID.randomUUID().toString())
-                    .setParameter("provider", "sepay")
-                    .setParameter("externalId", externalId)
-                    .setParameter("status", "MATCHED")
-                    .setParameter("createdAt", Instant.now())
-                    .executeUpdate();
-        });
-
-        // Verify unique constraint exists - attempting duplicate should fail
-        tx.executeWithoutResult(status -> {
-            var transactions = paymentTransactionRepository.findByExternalId(externalId);
-            assertThat(transactions)
-                    .as("Should have exactly one transaction")
-                    .hasSize(1);
-        });
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> insertTransfer(externalId)))
+                .isInstanceOf(ConstraintViolationException.class);
+        assertThat(paymentTransactionRepository.findByExternalId(externalId)).hasSize(1);
     }
 
-    // Helper methods
+    private boolean processAfterStart(CountDownLatch startLatch, IncomingTransfer transfer) throws InterruptedException {
+        startLatch.await();
+        try {
+            paymentTransactionService.process(transfer);
+            return true;
+        } catch (DataIntegrityViolationException e) {
+            if (!paymentTransactionService.alreadyReceived(transfer.provider(), transfer.externalId())) {
+                throw e;
+            }
+            return false;
+        }
+    }
 
-    private com.moldy.moldymarket.order.dto.response.CheckoutResponse createCheckout(PaymentMethod method) {
-        return tx.execute(status -> {
-            authenticate(buyerId, "USER");
-            var request = new CheckoutGroupRequest(
-                    List.of(new OrderItemRequest(productId, null)),
-                    "Test Checkout",
-                    "0901234567",
-                    "123 Test Street",
-                    method,
-                    null
-            );
-            return checkoutService.createCheckoutGroup(request);
-        });
+    private void insertTransfer(String externalId) {
+        em.persist(PaymentTransaction.builder()
+                .provider("sepay")
+                .externalId(externalId)
+                .gateway("test-bank")
+                .transactionDate(Instant.now())
+                .accountNumber("test-account")
+                .content("Test transfer")
+                .transferType(TransferType.IN)
+                .transferAmount(BigDecimal.valueOf(100))
+                .build());
+        em.flush();
+    }
+
+    private IncomingTransfer incoming(String prefix) {
+        var payment = paymentRepository.findByCheckoutGroupId(checkoutId).orElseThrow();
+        String externalId = prefix + UUID.randomUUID();
+        transferIds.add(externalId);
+        return new IncomingTransfer(
+                "sepay", externalId, Instant.now(), "test-account", "test-bank",
+                null, payment.getPaymentCode(), null, payment.getPaymentCode(),
+                TransferType.IN, payment.getAmount(), null, "{}"
+        );
+    }
+
+    private void createCheckout(PaymentMethod method) {
+        var request = new CheckoutGroupRequest(
+                List.of(new OrderItemRequest(productId, null)),
+                "Test Checkout", "0901234567", "123 Test Street", method, null
+        );
+        checkoutId = checkoutService.createCheckoutGroup(request).id();
     }
 
     private User createUser(String email) {
@@ -360,10 +298,10 @@ class PaymentIdempotencyIntegrationTest {
         return user;
     }
 
-    private void authenticate(UUID userId, String role) {
+    private void authenticate(String email, String role) {
         SecurityContextHolder.getContext()
                 .setAuthentication(new UsernamePasswordAuthenticationToken(
-                        userId.toString(),
+                        email,
                         "unused",
                         List.of(new SimpleGrantedAuthority("ROLE_" + role))
                 ));

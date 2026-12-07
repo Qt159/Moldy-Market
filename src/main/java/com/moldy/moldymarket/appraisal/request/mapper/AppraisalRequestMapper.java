@@ -22,5 +22,6 @@ public interface AppraisalRequestMapper {
             UUID sellerId
     );
 
+    @Mapping(target = "listing", ignore = true)
     AppraisalRequestResponse toResponse(AppraisalRequest entity);
 }

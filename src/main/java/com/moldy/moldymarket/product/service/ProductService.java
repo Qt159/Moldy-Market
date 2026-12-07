@@ -1,5 +1,10 @@
 package com.moldy.moldymarket.product.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditEntry.Action;
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+import com.moldy.moldymarket.appraisal.request.service.AppraisalRequestService;
+import com.moldy.moldymarket.catalog.CatalogService;
+
 import com.moldy.moldymarket.category.service.CategoryService;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
@@ -9,6 +14,8 @@ import com.moldy.moldymarket.common.ratelimit.RateLimiter;
 import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
+import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
+import com.moldy.moldymarket.common.util.LikePatternUtils;
 import com.moldy.moldymarket.product.dto.*;
 import com.moldy.moldymarket.product.entity.PricingStrategy;
 import com.moldy.moldymarket.product.entity.Product;
@@ -43,13 +50,23 @@ public class ProductService {
     private final StoreAccessGuard storeAccessGuard;
     private final RateLimiter rateLimiter;
     private final FileStorageService fileStorageService;
+    private final StoredFileRepository storedFileRepository;
+    private final AdminAuditService audit;
     private static final Set<String> SORTABLE_FIELDS = Set.of("createdAt", "price", "title");
+
+    private static final Set<ProductStatus> MODERATION_STATUSES = Set.of(
+            ProductStatus.ACTIVE, ProductStatus.HIDDEN,
+            ProductStatus.SOLD, ProductStatus.REMOVED
+    );
 
     private static final Set<ProductStatus> SELLER_SETTABLE = Set.of(
             ProductStatus.ACTIVE, ProductStatus.HIDDEN
     );
 
-    private static final Set<ProductStatus> COUNTED_STATUSES = Set.of(ProductStatus.ACTIVE, ProductStatus.HIDDEN);
+    private static final Set<ProductStatus> COUNTED_STATUSES = Set.of(
+            ProductStatus.ACTIVE, ProductStatus.HIDDEN, ProductStatus.PENDING_APPRAISAL);
+    private final AppraisalRequestService appraisalRequestService;
+    private final CatalogService catalogService;
     private static final int MAX_LISTINGS_PERSONAL = 200;
     private static final int MAX_LISTINGS_PER_STORE = 1000;
 
@@ -73,6 +90,7 @@ public class ProductService {
     @Transactional
     public ProductResponse create(Authentication authentication, CreateProductRequest request) {
         UUID userId = extractUserId(authentication);
+        boolean requestAppraisal = Boolean.TRUE.equals(request.requestAppraisal());
 
         // Chặn spam
         rateLimiter.check(RateLimitPolicy.PRODUCT_CREATE, userId.toString());
@@ -87,12 +105,30 @@ public class ProductService {
         if (request.storeId() != null) {
             storeAccessGuard.requireStoreAccess(request.storeId(), userId, PermissionConstants.PRODUCT_CREATE);
         }
+        if (request.catalogVariantKey() != null) {
+            catalogService.validateVariant(request.categoryId(), request.catalogVariantKey());
+        }
+        if (requestAppraisal) {
+            if (request.storeId() == null) {
+                throw new AppException(ErrorCode.INVALID_REQUEST, "Appraisal before publishing requires a store");
+            }
+            storeAccessGuard.requireStoreAccess(request.storeId(), userId, PermissionConstants.APPRAISAL_REQUEST_CREATE);
+            boolean noPhotos = (request.imageFileIds() == null || request.imageFileIds().isEmpty())
+                    && (request.images() == null || request.images().isEmpty());
+            if (noPhotos || request.description() == null || request.description().isBlank()) {
+                throw new AppException(ErrorCode.APPRAISAL_LISTING_DETAILS_REQUIRED);
+            }
+        }
 
         if (request.imageFileIds() != null && request.images() != null && !request.images().isEmpty()) {
             throw new AppException(ErrorCode.INVALID_REQUEST, "Use either images or imageFileIds");
         }
         if (request.imageFileIds() != null) {
             fileStorageService.validateAndLinkFiles(request.imageFileIds(), userId, FilePurpose.PRODUCT_IMAGE);
+            if (requestAppraisal && storedFileRepository.findAllById(request.imageFileIds()).stream()
+                    .noneMatch(file -> file.getContentType().startsWith("image/"))) {
+                throw new AppException(ErrorCode.APPRAISAL_LISTING_DETAILS_REQUIRED);
+            }
         }
 
         enforceCreateLimits(userId, request.storeId());
@@ -100,10 +136,14 @@ public class ProductService {
         Product product = new Product(userId, request.storeId(), request.categoryId(),
                 request.title(), request.description(), request.price(), request.condition(),
                 request.pricingStrategy(), request.imageFileIds() == null ? request.images() : null, request.attributes());
+        product.changeCatalogVariant(request.catalogVariantKey());
         if (request.imageFileIds() != null) product.setImageFileIds(request.imageFileIds());
         if (request.allowOffer() != null) product.setAllowOffer(request.allowOffer());
 
-        return withMedia(productMapper.toResponse(productRepository.save(product)));
+        if (requestAppraisal) product.changeStatus(ProductStatus.PENDING_APPRAISAL);
+        Product saved = productRepository.save(product);
+        if (requestAppraisal) appraisalRequestService.createForPendingListing(saved);
+        return withMedia(productMapper.toResponse(saved));
     }
 
     @Transactional
@@ -114,6 +154,11 @@ public class ProductService {
 
         if (!product.getVersion().equals(request.version())) {
             throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
+
+        String variantKey = request.catalogVariantKey();
+        if (variantKey != null && !variantKey.isEmpty()) {
+            catalogService.validateVariant(product.getCategoryId(), variantKey);
         }
 
         if (request.imageFileIds() != null && request.images() != null) {
@@ -131,6 +176,7 @@ public class ProductService {
 
         product.update(request.title(), request.description(), request.price(),
                 request.condition(), request.images(), request.attributes());
+        if (variantKey != null) product.changeCatalogVariant(variantKey.isEmpty() ? null : variantKey);
         if (request.allowOffer() != null) product.setAllowOffer(request.allowOffer());
 
         return withMedia(productMapper.toResponse(product));
@@ -191,7 +237,7 @@ public class ProductService {
 
         Page<Product> page = productRepository.findByStoreIdAndStatusIn(
                 storeId,
-                SELLER_SETTABLE,
+                COUNTED_STATUSES,
                 pageable
         );
 
@@ -229,28 +275,70 @@ public class ProductService {
 
     @Transactional
     public ProductResponse removeProduct(Authentication authentication, UUID id, RemoveProductRequest request) {
-        Product product = findActiveOrThrow(id);
+        Product product = productRepository.findByIdForUpdate(id)
+                .filter(item -> item.getStatus() != ProductStatus.DELETED)
+                .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
+
         if (product.getStatus() == ProductStatus.REMOVED) {
             throw new AppException(ErrorCode.PRODUCT_ALREADY_REMOVED);
         }
-        product.remove(extractUserId(authentication), request.reason());
+        if (product.getStatus() != ProductStatus.ACTIVE) {
+            throw new AppException(ErrorCode.PRODUCT_STATUS_LOCKED);
+        }
+
+        requireNotReserved(product);
+        UUID actorId = extractUserId(authentication);
+        product.remove(actorId, request.reason());
+        audit.record(actorId, Action.PRODUCT_REMOVE, id, ProductStatus.ACTIVE, product.getStatus());
         return withMedia(productMapper.toResponse(product));
     }
 
     @Transactional
     public ProductResponse restoreProduct(UUID id) {
-        Product product = findActiveOrThrow(id);
+        Product product = productRepository.findByIdForUpdate(id)
+                .filter(item -> item.getStatus() != ProductStatus.DELETED)
+                .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
         if (product.getStatus() != ProductStatus.REMOVED) {
             throw new AppException(ErrorCode.PRODUCT_NOT_REMOVED);
         }
         product.restore();
+        audit.record(Action.PRODUCT_RESTORE, id, ProductStatus.REMOVED, product.getStatus());
         return withMedia(productMapper.toResponse(product));
     }
 
-//    @Transactional(readOnly = true)
-//    public PagedResponse<ProductResponse> getAdminProducts(ProductStatus status, String keyword, Pageable pageable){
-//
-//    }
+    public PagedResponse<ProductResponse> getModerationProducts(
+            ProductStatus status, Pageable pageable
+    ) {
+        return getModerationProducts(status, null, pageable);
+    }
+
+    public PagedResponse<ProductResponse> getModerationProducts(
+            ProductStatus status, String keyword, Pageable pageable
+    ) {
+        return getModerationProducts(status, keyword, null, pageable);
+    }
+
+    public PagedResponse<ProductResponse> getModerationProducts(
+            ProductStatus status, String keyword, UUID storeId, Pageable pageable
+    ) {
+        validateSort(pageable);
+
+        if (status != null && !MODERATION_STATUSES.contains(status)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        Set<ProductStatus> statuses = status == null ? MODERATION_STATUSES : Set.of(status);
+        Page<Product> page = storeId == null && LikePatternUtils.toContainsPattern(keyword) == null
+                ? productRepository.findByStatusIn(statuses, pageable)
+                : productRepository.findAll(
+                        ProductSpecifications.statusIn(statuses)
+                                .and(ProductSpecifications.keyword(keyword))
+                                .and(ProductSpecifications.storeId(storeId)),
+                        pageable);
+
+        var content = page.map(productMapper::toResponse).getContent();
+        return PagedResponse.of(page, content, pageable);
+    }
 
     // -- Helpers ---------------------------------
 
@@ -302,7 +390,8 @@ public class ProductService {
                 response.title(), response.description(), response.price(), response.condition(), response.status(),
                 response.pricingStrategy(), response.images(), response.attributes(), response.createdAt(),
                 response.removalReason(), response.version(), response.imageFileIds() == null ? List.of() : response.imageFileIds(),
-                nullToEmpty(fileStorageService.getMediaViews(response.imageFileIds())), response.allowOffer());
+                nullToEmpty(fileStorageService.getMediaViews(response.imageFileIds())), response.allowOffer(),
+                response.verifiedAppraiserId(), response.catalogVariantKey());
     }
 
     private <T> List<T> nullToEmpty(List<T> values) { return values == null ? List.of() : values; }

@@ -32,6 +32,7 @@ class CheckoutPaymentServiceTest {
     @Mock CartService carts;
     @Mock ApplicationEventPublisher applicationEventPublisher;
     @Mock VoucherService voucherService;
+    @Mock OrderFundsService orderFundsService;
     @InjectMocks CheckoutPaymentService service;
     UUID checkoutId=UUID.randomUUID(), buyerId=UUID.randomUUID(), productId=UUID.randomUUID();
     Instant paidAt=Instant.now(), deadline=paidAt.plusSeconds(60);
@@ -65,6 +66,7 @@ class CheckoutPaymentServiceTest {
         assertThat(order.getPaidAt()).isEqualTo(paidAt);
         assertThat(product.getStatus()).isEqualTo(ProductStatus.SOLD);
         assertThat(product.getReservedCheckoutId()).isNull();
+        verify(orderFundsService).recordCollectedPayment(order);
         verify(carts).removePurchasedItems(buyerId,List.of(productId));
         verify(applicationEventPublisher).publishEvent(any(OrderStatusChangedEvent.class));
         var locks=inOrder(checkouts,payments,products,carts);
@@ -76,7 +78,7 @@ class CheckoutPaymentServiceTest {
     @Test void repeatedSuccessfulNotificationDoesNotRemoveTheCartTwice() {
         checkout.setStatus(CheckoutGroupStatus.PAID);
         service.confirmOnline(checkoutId);
-        verifyNoInteractions(products,carts);
+        verifyNoInteractions(products,carts,orderFundsService);
     }
     @Test void pendingPaymentCannotConfirmAnOrder() {
         payment.setStatus(PaymentStatus.PENDING);

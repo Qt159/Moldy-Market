@@ -1,5 +1,8 @@
 package com.moldy.moldymarket.product.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+import com.moldy.moldymarket.appraisal.request.service.AppraisalRequestService;
+
 import com.moldy.moldymarket.category.service.CategoryService;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
@@ -25,14 +28,28 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.data.jpa.domain.Specification;
 
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +60,8 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ProductServiceTest {
+    @Mock private AdminAuditService audit;
+    @Mock private AppraisalRequestService appraisalRequestService;
 
     @Mock
     private ProductRepository productRepository;
@@ -156,6 +175,26 @@ class ProductServiceTest {
 
         ProductResponse response = productService.getById(buyer, productId);
         assertThat(response.media()).containsExactly(media);
+    }
+
+    @Test
+    void createsPendingListingAndAppraisalForTheSameProduct() {
+        UUID storeId = UUID.randomUUID();
+        Authentication auth = mockAuth(sellerId);
+        CreateProductRequest request = new CreateProductRequest(
+                storeId, categoryId, "ThinkPad T14", "Laptop for appraisal", BigDecimal.TEN,
+                ProductCondition.USED, PricingStrategy.SELLER_SET, List.of("https://example.test/laptop.jpg"),
+                Map.of(), null, true, true);
+        when(productRepository.save(any(Product.class))).thenAnswer(call -> call.getArgument(0));
+        when(productMapper.toResponse(any(Product.class))).thenReturn(mock(ProductResponse.class));
+
+        productService.create(auth, request);
+
+        ArgumentCaptor<Product> listing = ArgumentCaptor.forClass(Product.class);
+        verify(productRepository).save(listing.capture());
+        assertThat(listing.getValue().getStatus()).isEqualTo(ProductStatus.PENDING_APPRAISAL);
+        verify(storeAccessGuard).requireStoreAccess(storeId, sellerId, PermissionConstants.APPRAISAL_REQUEST_CREATE);
+        verify(appraisalRequestService).createForPendingListing(listing.getValue());
     }
 
     @Test
@@ -368,8 +407,7 @@ class ProductServiceTest {
         // Arrange
         UUID adminId = UUID.randomUUID();
         Authentication auth = mockAuth(adminId);
-        when(productRepository.findByIdAndStatusNot(productId, ProductStatus.DELETED))
-                .thenReturn(Optional.of(sampleProduct));
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(sampleProduct));
         when(productMapper.toResponse(sampleProduct)).thenReturn(mock(ProductResponse.class));
 
         // Act: Remove
@@ -385,5 +423,155 @@ class ProductServiceTest {
         // Assert restored
         assertThat(sampleProduct.getStatus()).isEqualTo(ProductStatus.ACTIVE);
         assertThat(sampleProduct.getRemovalReason()).isNull();
+        verify(productRepository, times(2)).findByIdForUpdate(productId);
     }
+
+    @Test
+    @DisplayName("should restore REMOVED product to ACTIVE using pessimistic lock")
+    void should_restoreProduct_when_statusIsRemoved() {
+        sampleProduct.remove(UUID.randomUUID(), "Spam");
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(sampleProduct));
+        when(productMapper.toResponse(sampleProduct)).thenReturn(mock(ProductResponse.class));
+
+        ProductResponse response = productService.restoreProduct(productId);
+
+        assertThat(response).isNotNull();
+        assertThat(sampleProduct.getStatus()).isEqualTo(ProductStatus.ACTIVE);
+        assertThat(sampleProduct.getRemovalReason()).isNull();
+        verify(productRepository).findByIdForUpdate(productId);
+        verify(productRepository, never()).findByIdAndStatusNot(any(), any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ProductStatus.class, names = {"ACTIVE", "HIDDEN", "SOLD"})
+    @DisplayName("should throw PRODUCT_NOT_REMOVED when restoring a non-removed product")
+    void should_throwProductNotRemoved_when_restoringNonRemovedProduct(ProductStatus status) {
+        sampleProduct.changeStatus(status);
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(sampleProduct));
+
+        assertThatThrownBy(() -> productService.restoreProduct(productId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PRODUCT_NOT_REMOVED);
+        assertThat(sampleProduct.getStatus()).isEqualTo(status);
+    }
+
+    @Test
+    @DisplayName("should throw PRODUCT_NOT_FOUND when restoring a deleted product")
+    void should_throwProductNotFound_when_restoringDeletedProduct() {
+        sampleProduct.changeStatus(ProductStatus.DELETED);
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(sampleProduct));
+
+        assertThatThrownBy(() -> productService.restoreProduct(productId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PRODUCT_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("should throw PRODUCT_NOT_FOUND when restoring a missing product")
+    void should_throwProductNotFound_when_restoringMissingProduct() {
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> productService.restoreProduct(productId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PRODUCT_NOT_FOUND);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ProductStatus.class, names = {"HIDDEN", "SOLD"})
+    @DisplayName("should leave hidden and sold products unchanged when removal is requested")
+    void should_rejectRemoval_when_statusIsNotActive(ProductStatus status) {
+        sampleProduct.changeStatus(status);
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(sampleProduct));
+
+        assertThatThrownBy(() -> productService.removeProduct(
+                null, productId, new RemoveProductRequest("Violates policy")))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PRODUCT_STATUS_LOCKED);
+        assertThat(sampleProduct.getStatus()).isEqualTo(status);
+    }
+
+    @Test
+    @DisplayName("should keep a reserved product active when removal is requested")
+    void should_rejectRemoval_when_productIsReserved() {
+        sampleProduct.reserveForCheckout(UUID.randomUUID(), null, Instant.now());
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(sampleProduct));
+
+        assertThatThrownBy(() -> productService.removeProduct(
+                null, productId, new RemoveProductRequest("Violates policy")))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PRODUCT_RESERVED);
+        assertThat(sampleProduct.getStatus()).isEqualTo(ProductStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("should return removed products for the moderation filter")
+    void should_listModerationProducts_when_statusIsRemoved() {
+        sampleProduct.remove(UUID.randomUUID(), "Violates policy");
+        var pageable = PageRequest.of(0, 20);
+        var mapped = mock(ProductResponse.class);
+        when(productRepository.findByStatusIn(Set.of(ProductStatus.REMOVED), pageable))
+                .thenReturn(new PageImpl<>(List.of(sampleProduct), pageable, 1));
+        when(productMapper.toResponse(sampleProduct)).thenReturn(mapped);
+
+        var result = productService.getModerationProducts(ProductStatus.REMOVED, pageable);
+
+        assertThat(result.content()).containsExactly(mapped);
+        assertThat(result.page()).isEqualTo(1);
+        assertThat(result.totalElements()).isEqualTo(1L);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("should filter moderation products by status and escaped keyword on title")
+    void should_listModerationProducts_when_statusAndKeywordProvided() {
+        sampleProduct.remove(UUID.randomUUID(), "Violates policy");
+        var pageable = PageRequest.of(0, 20);
+        var mapped = mock(ProductResponse.class);
+        when(productRepository.findAll(any(Specification.class), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of(sampleProduct), pageable, 1));
+        when(productMapper.toResponse(sampleProduct)).thenReturn(mapped);
+
+        var result = productService.getModerationProducts(ProductStatus.REMOVED, " Think_Pad% ", pageable);
+
+        assertThat(result.content()).containsExactly(mapped);
+        assertThat(result.page()).isEqualTo(1);
+        assertThat(result.totalElements()).isEqualTo(1L);
+
+        ArgumentCaptor<Specification<Product>> specCaptor = ArgumentCaptor.forClass(Specification.class);
+        verify(productRepository).findAll(specCaptor.capture(), eq(pageable));
+        verify(productRepository, never()).findByStatusIn(any(), any());
+
+        Root<Product> root = mock(Root.class);
+        CriteriaQuery<?> query = mock(CriteriaQuery.class);
+        CriteriaBuilder cb = mock(CriteriaBuilder.class);
+        Path<Object> statusPath = mock(Path.class);
+        Path<String> titlePath = mock(Path.class);
+        Expression<String> lowerTitle = mock(Expression.class);
+        Predicate statusPredicate = mock(Predicate.class);
+        Predicate keywordPredicate = mock(Predicate.class);
+        Predicate combinedPredicate = mock(Predicate.class);
+
+        when(root.get("status")).thenReturn(statusPath);
+        when(statusPath.in(Set.of(ProductStatus.REMOVED))).thenReturn(statusPredicate);
+        when(root.<String>get("title")).thenReturn(titlePath);
+        when(cb.lower(titlePath)).thenReturn(lowerTitle);
+        when(cb.like(lowerTitle, "%think\\_pad\\%%", '\\')).thenReturn(keywordPredicate);
+        when(cb.and(statusPredicate, keywordPredicate)).thenReturn(combinedPredicate);
+
+        Predicate built = specCaptor.getValue().toPredicate(root, query, cb);
+
+        assertThat(built).isSameAs(combinedPredicate);
+        verify(cb).like(lowerTitle, "%think\\_pad\\%%", '\\');
+    }
+
+    @Test
+    @DisplayName("should throw INVALID_REQUEST when moderation status is DELETED")
+    void should_throwInvalidRequest_when_moderationStatusIsDeleted() {
+        var pageable = PageRequest.of(0, 20);
+
+        assertThatThrownBy(() -> productService.getModerationProducts(ProductStatus.DELETED, "laptop", pageable))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
+    }
+
 }

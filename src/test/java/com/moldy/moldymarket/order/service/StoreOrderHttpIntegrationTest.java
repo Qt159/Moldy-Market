@@ -212,10 +212,14 @@ class StoreOrderHttpIntegrationTest {
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("STORE_BLOCKED"));
     }
 
-    @Test void viewingPermissionDoesNotGiveStaffTheOwnerCodConfirmationAction() throws Exception {
+    @Test void onlyScopedOrderProcessingPermissionAllowsStaffToConfirmCod() throws Exception {
         String action = "/api/v1/orders/seller/" + pending.getId() + "/confirm";
-        mvc.perform(post(action).header("Authorization", bearer(staff)))
+        mvc.perform(post(action).header("Authorization", bearer(deniedStaff)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(action).header("Authorization", bearer(foreignStaff)))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ORDER_NOT_EXISTED"));
+        mvc.perform(post(action).header("Authorization", bearer(staff)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CONFIRMED"));
         mvc.perform(post(action).header("Authorization", bearer(owner)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CONFIRMED"));
         mvc.perform(get(path()).header("Authorization", bearer(owner)).param("status", "PENDING_CONFIRMED"))

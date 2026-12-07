@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.user.service;
 
+import java.util.Locale;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.ratelimit.RateLimitPolicy;
@@ -54,13 +56,14 @@ public class AuthenticationService {
     @Transactional
     public AuthResponse login(LoginRequest request, String clientIp) {
         rateLimiter.check(RateLimitPolicy.LOGIN_PER_IP, clientIp);
-        rateLimiter.check(RateLimitPolicy.LOGIN_PER_ACCOUNT, request.email());
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+        rateLimiter.check(RateLimitPolicy.LOGIN_PER_ACCOUNT, normalizedEmail);
 
         Authentication authentication;
         try {
             authentication = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(
-                            request.email(),
+                            normalizedEmail,
                             request.password()
                     )
             );
@@ -75,6 +78,12 @@ public class AuthenticationService {
         CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
         User user = userDetails.getUser();
 
+        // The password may have changed after authentication and before taking the user lock.
+        if (userRepository.findPasswordHashForUpdate(user.getId())
+                .filter(hash -> hash.equals(user.getPasswordHash())).isEmpty()) {
+            throw new AppException(ErrorCode.INVALID_CREDENTIALS);
+        }
+
         String accessToken = jwtService.generateAccessToken(user);
         String refreshToken = refreshTokenService.issueToken(user);
 
@@ -88,7 +97,7 @@ public class AuthenticationService {
         );
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = RefreshTokenService.SessionRevokedException.class)
     public AuthResponse refresh(String rawRefreshToken) {
         RefreshTokenService.RotationResult result = refreshTokenService.rotate(rawRefreshToken);
         User user = result.user();
@@ -114,7 +123,7 @@ public class AuthenticationService {
     public RegisterResponse register(RegisterRequest request, String clientIp) {
         rateLimiter.check(RateLimitPolicy.REGISTER_PER_IP, clientIp);
 
-        String normalizedEmail = request.email().trim().toLowerCase();
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
 
         User existingUser = userRepository.findByEmailIgnoreCase(normalizedEmail)
                 .orElse(null);
@@ -149,7 +158,7 @@ public class AuthenticationService {
         userRoleRepository.save(new UserRole(savedUser, userRole, null));
 
         //create wallet
-        walletService.createWalletForUser(user.getId());
+        walletService.createWalletForUser(savedUser.getId());
 
         emailVerificationService.sendInitialCode(savedUser);
 

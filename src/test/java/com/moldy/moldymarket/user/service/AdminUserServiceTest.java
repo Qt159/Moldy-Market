@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.user.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
@@ -47,6 +49,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class AdminUserServiceTest {
+    @Mock private AdminAuditService audit;
 
     @Mock private UserRepository userRepository;
     @Mock private UserRoleRepository userRoleRepository;
@@ -197,8 +200,8 @@ class AdminUserServiceTest {
                 new LockUserRequest("Spam đăng 50 bài giống nhau", 7));
 
         assertThat(target.getLockedUntil()).isBetween(
-                before.plus(7, java.time.temporal.ChronoUnit.DAYS),
-                java.time.Instant.now().plus(7, java.time.temporal.ChronoUnit.DAYS));
+                before.plus(7, java.time.temporal.ChronoUnit.MINUTES),
+                java.time.Instant.now().plus(7, java.time.temporal.ChronoUnit.MINUTES));
         assertThat(res.lock().lockedUntil()).isEqualTo(target.getLockedUntil());
         verify(orderService, never()).cancelPendingConfirmedOrdersOfSeller(any(), any());
 

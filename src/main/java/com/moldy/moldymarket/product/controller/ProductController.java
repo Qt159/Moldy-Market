@@ -127,15 +127,17 @@ public class ProductController {
                 rateLimiter.check(RateLimitPolicy.SUGGEST_PER_IP, httpServletRequest.getRemoteAddr());
                 return ResponseEntity.ok(ApiResponse.success(productSearchService.suggest(q)));
     }
-//
-//    @PreAuthorize("hasAuthority('" + PermissionConstants.PRODUCT_MODERATE + "')")
-//    @GetMapping("/admin")
-//    public ResponseEntity<ApiResponse<PagedResponse<ProductResponse>>> getAdminProducts(
-//            @RequestParam(required = false) ProductStatus status,
-//            @RequestParam(required = false) String keyword,
-//            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-//        return ResponseEntity.ok(ApiResponse.success(
-//                productService.getAdminProducts(status, keyword, pageable)));
-//    }
+
+    @GetMapping("/admin")
+    @PreAuthorize("hasAuthority('" + PermissionConstants.PRODUCT_MODERATE + "')")
+    public ResponseEntity<ApiResponse<PagedResponse<ProductResponse>>> getAdminProducts(
+            @RequestParam(required = false) ProductStatus status,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) UUID storeId,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC)
+            Pageable pageable) {
+        return ResponseEntity.ok(
+                ApiResponse.success(productService.getModerationProducts(status, keyword, storeId, pageable)));
+    }
 
 }

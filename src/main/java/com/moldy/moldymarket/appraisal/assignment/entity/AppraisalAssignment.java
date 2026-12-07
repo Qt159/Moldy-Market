@@ -91,7 +91,7 @@ public class AppraisalAssignment {
             BigDecimal agreedFee
     ) {
         validateSource(applicationId, invitationId, sourceType);
-        validateFee(agreedFee);
+        validateFee(agreedFee, sourceType);
 
         this.appraisalRequestId = appraisalRequestId;
         this.sellerId = sellerId;
@@ -178,6 +178,9 @@ public class AppraisalAssignment {
         if (sourceType == null) {
             throw new IllegalArgumentException("Source type cannot be null");
         }
+        if (sourceType == AppraisalSourceType.DIRECT_CLAIM && (applicationId != null || invitationId != null)) {
+            throw new IllegalArgumentException("Direct claim cannot reference an application or invitation");
+        }
 
         if (sourceType == AppraisalSourceType.APPRAISER_APPLICATION) {
             if (applicationId == null || invitationId != null) {
@@ -196,7 +199,10 @@ public class AppraisalAssignment {
         }
     }
 
-    private void validateFee(BigDecimal agreedFee) {
+    private void validateFee(BigDecimal agreedFee, AppraisalSourceType sourceType) {
+        if (sourceType == AppraisalSourceType.DIRECT_CLAIM && BigDecimal.ZERO.equals(agreedFee)) {
+            return;
+        }
         if (agreedFee == null || agreedFee.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException(
                 "Agreed fee must be greater than zero"

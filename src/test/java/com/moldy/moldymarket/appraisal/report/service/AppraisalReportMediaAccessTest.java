@@ -7,6 +7,7 @@ import com.moldy.moldymarket.appraisal.report.dto.response.AppraisalReportRespon
 import com.moldy.moldymarket.appraisal.report.mapper.AppraisalReportMapper;
 import com.moldy.moldymarket.appraisal.report.repository.AppraisalReportRepository;
 import com.moldy.moldymarket.appraisal.request.repository.AppraisalRequestRepository;
+import com.moldy.moldymarket.appraisal.request.service.AppraisalRequestService;
 import com.moldy.moldymarket.common.storage.dto.response.MediaViewResponse;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -31,6 +33,7 @@ class AppraisalReportMediaAccessTest {
     @Mock AppraisalReportRepository reportRepository;
     @Mock AppraisalAssignmentRepository assignmentRepository;
     @Mock AppraisalRequestRepository requestRepository;
+    @Mock AppraisalRequestService requestService;
     @Mock AppraisalReportMapper mapper;
     @Mock ApplicationEventPublisher events;
     @Mock FileStorageService fileStorageService;
@@ -46,7 +49,9 @@ class AppraisalReportMediaAccessTest {
         report.setMediaFileIds(List.of(fileId));
         ReflectionTestUtils.setField(report, "id", reportId);
         AppraisalAssignment assignment = mock(AppraisalAssignment.class);
-        when(assignment.getSellerId()).thenReturn(sellerId);
+        UUID requestId = UUID.randomUUID();
+        when(assignment.getAppraisalRequestId()).thenReturn(requestId);
+        when(requestService.isSellerSide(requestId, sellerId)).thenReturn(true);
         when(assignment.getAppraiserId()).thenReturn(appraiserId);
         when(reportRepository.findById(reportId)).thenReturn(Optional.of(report));
         when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(assignment));
@@ -59,7 +64,7 @@ class AppraisalReportMediaAccessTest {
         assertThat(service.getById(reportId, sellerId).media()).containsExactly(media);
         assertThat(service.getById(reportId, appraiserId).media()).containsExactly(media);
         assertThatThrownBy(() -> service.getById(reportId, UUID.randomUUID()))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(AccessDeniedException.class);
         verify(fileStorageService, times(2)).getMediaViews(List.of(fileId));
     }
 }

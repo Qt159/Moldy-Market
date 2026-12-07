@@ -40,6 +40,8 @@ public class PaymentTransactionController {
 
         webhookProvider.verify(rawBody, headers);                       // 401 when not from the provider
         IncomingTransfer transfer = webhookProvider.parse(rawBody);     // 400 when malformed
+        log.info("Webhook verified: provider={}, externalId={}, type={}, amount={}, code={}",
+                transfer.provider(), transfer.externalId(), transfer.type(), transfer.amount(), transfer.paymentCode());
 
         try {
             paymentTransactionService.process(transfer);

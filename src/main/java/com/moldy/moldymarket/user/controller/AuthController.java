@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.user.controller;
 
+import org.springframework.beans.factory.annotation.Value;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.response.ApiResponse;
@@ -12,7 +14,7 @@ import com.moldy.moldymarket.user.service.AuthenticationService;
 import com.moldy.moldymarket.user.service.EmailVerificationService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,12 +22,15 @@ import java.time.Duration;
 
 @RestController
 @RequestMapping("/api/v1/auth")
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class AuthController {
 
     private final AuthenticationService authenticationService;
     private static final String REFRESH_COOKIE_NAME = "moldy_refresh";
+    private static final String ADMIN_REFRESH_COOKIE_NAME = "moldy_admin_refresh";
     private static final String AUTH_REQUEST_HEADER = "X-Moldy-Auth";
+    @Value("${security.cookie.same-site:Lax}")
+    private String refreshCookieSameSite = "Lax";
     private final JwtProperties jwtProperties;
     private final EmailVerificationService emailVerificationService;
 
@@ -51,40 +56,44 @@ public class AuthController {
             HttpServletRequest httpServletRequest,
             @RequestHeader(name = AUTH_REQUEST_HEADER, required = false) String authHeader
             ) {
-        requireAuthHeader(authHeader);
+        String cookieName = refreshCookieName(authHeader);
 
         AuthResponse response = authenticationService.login(request, httpServletRequest.getRemoteAddr());
 
-        return tokenResponse("Login successful", response);
+        return tokenResponse("Login successful", response, cookieName);
     }
 
     @PostMapping(value = "/refresh")
     public ResponseEntity<ApiResponse<AccessTokenResponse>> refresh(
-            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String refreshToken,
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String userToken,
+            @CookieValue(name = ADMIN_REFRESH_COOKIE_NAME, required = false) String adminToken,
             @RequestHeader(name = AUTH_REQUEST_HEADER, required = false) String authHeader
     ) {
-        requireAuthHeader(authHeader);
+        String cookieName = refreshCookieName(authHeader);
+        String refreshToken = ADMIN_REFRESH_COOKIE_NAME.equals(cookieName) ? adminToken : userToken;
 
         if (refreshToken == null || refreshToken.isBlank()) {
             throw new AppException(ErrorCode.REFRESH_TOKEN_INVALID);
         }
 
         AuthResponse response = authenticationService.refresh(refreshToken);
-        return tokenResponse("Token refreshed successfully", response);
+        return tokenResponse("Token refreshed successfully", response, cookieName);
     }
 
     @PostMapping(value = "/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
-            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String refreshToken,
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String userToken,
+            @CookieValue(name = ADMIN_REFRESH_COOKIE_NAME, required = false) String adminToken,
             @RequestHeader(name = AUTH_REQUEST_HEADER, required = false) String authHeader
     ) {
-        requireAuthHeader(authHeader);
+        String cookieName = refreshCookieName(authHeader);
+        String refreshToken = ADMIN_REFRESH_COOKIE_NAME.equals(cookieName) ? adminToken : userToken;
 
         if (refreshToken != null && !refreshToken.isBlank()) {
             authenticationService.logout(refreshToken);
         }
 
-        ResponseCookie expiredCookie = refreshCookie("", Duration.ZERO);
+        ResponseCookie expiredCookie = refreshCookie(cookieName, "", Duration.ZERO);
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
@@ -120,11 +129,11 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.<Void>success(null));
     }
 
-    private ResponseCookie refreshCookie(String token, Duration maxAge) {
-        return ResponseCookie.from(REFRESH_COOKIE_NAME, token)
+    private ResponseCookie refreshCookie(String name, String token, Duration maxAge) {
+        return ResponseCookie.from(name, token)
                 .httpOnly(true)
                 .secure(true)
-                .sameSite("Strict")
+                .sameSite(refreshCookieSameSite)
                 .path("/api/v1/auth")
                 .maxAge(maxAge)
                 .build();
@@ -132,7 +141,8 @@ public class AuthController {
 
     private ResponseEntity<ApiResponse<AccessTokenResponse>> tokenResponse(
             String message,
-            AuthResponse response
+            AuthResponse response,
+            String cookieName
     ) {
         AccessTokenResponse body = new AccessTokenResponse(
                 response.userId(),
@@ -143,6 +153,7 @@ public class AuthController {
         );
 
         ResponseCookie cookie = refreshCookie(
+                cookieName,
                 response.refreshToken(),
                 Duration.ofMillis(jwtProperties.refreshTokenExpiration())
         );
@@ -153,9 +164,9 @@ public class AuthController {
                 .body(ApiResponse.success(message, body));
     }
 
-    private void requireAuthHeader(String authHeader) {
-        if (!"1".equals(authHeader)) {
-            throw new AppException(ErrorCode.INVALID_REQUEST, "X-Moldy-Auth header must be 1");
-        }
+    private String refreshCookieName(String authHeader) {
+        if ("1".equals(authHeader)) return REFRESH_COOKIE_NAME;
+        if ("admin".equals(authHeader)) return ADMIN_REFRESH_COOKIE_NAME;
+        throw new AppException(ErrorCode.INVALID_REQUEST, "Invalid X-Moldy-Auth header");
     }
 }

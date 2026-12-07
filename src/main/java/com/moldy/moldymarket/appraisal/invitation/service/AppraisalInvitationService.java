@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.appraisal.invitation.service;
 
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.appraisal.invitation.dto.request.CreateInvitationDto;
 import com.moldy.moldymarket.appraisal.invitation.dto.response.AppraisalInvitationResponse;
 import com.moldy.moldymarket.appraisal.invitation.entity.AppraisalInvitation;
@@ -9,6 +11,7 @@ import com.moldy.moldymarket.appraisal.invitation.mapper.AppraisalInvitationMapp
 import com.moldy.moldymarket.appraisal.invitation.repository.AppraisalInvitationRepository;
 import com.moldy.moldymarket.appraisal.request.entity.AppraisalRequest;
 import com.moldy.moldymarket.appraisal.request.repository.AppraisalRequestRepository;
+import com.moldy.moldymarket.appraisal.request.service.AppraisalRequestService;
 import com.moldy.moldymarket.appraisal.assignment.service.AppraisalAssignmentService;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +34,7 @@ public class AppraisalInvitationService {
     private final AppraisalRequestRepository requestRepository;
     private final AppraisalInvitationMapper invitationMapper;
     private final AppraisalAssignmentService assignmentService;
+    private final AppraisalRequestService requestService;
     private final ApplicationEventPublisher events;
 
 
@@ -39,40 +43,40 @@ public class AppraisalInvitationService {
             UUID requestId, UUID sellerId, CreateInvitationDto dto) {
         AppraisalRequest request = findRequestById(requestId);
 
-        if (!request.isSeller(sellerId)) {
+        if (!requestService.isSellerSide(request, sellerId)) {
             throw new AccessDeniedException(
                     "You are not allowed to invite an appraiser for this request");
         }
 
         if (!request.isOpen()) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Only open appraisal requests can receive invitations");
         }
 
         if (request.getDeadline() != null
                 && !request.getDeadline().isAfter(Instant.now())) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "This appraisal request has expired");
         }
 
-        if (request.isSeller(dto.appraiserId())) {
-            throw new IllegalArgumentException(
-                    "You cannot invite yourself as an appraiser");
+        if (!requestRepository.canAppraise(requestId, dto.appraiserId())) {
+            throw new AccessDeniedException("The appraiser cannot appraise this listing");
         }
+        requestService.requireApplicationWorkflow(request);
 
         if (!dto.deadline().isAfter(Instant.now())) {
-            throw new IllegalArgumentException(
+            throw new AppException(ErrorCode.INVALID_REQUEST,
                     "Invitation deadline must be in the future");
         }
 
-        if (dto.deadline().isAfter(request.getDeadline())) {
-            throw new IllegalArgumentException(
+        if (request.getDeadline() != null && dto.deadline().isAfter(request.getDeadline())) {
+            throw new AppException(ErrorCode.INVALID_REQUEST,
                     "Invitation deadline cannot exceed request deadline");
         }
 
         if (invitationRepository.existsByAppraisalRequestIdAndAppraiserId(
                 requestId, dto.appraiserId())) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "This appraiser has already been invited to this request");
         }
 
@@ -92,7 +96,7 @@ public class AppraisalInvitationService {
                                     invitation.getAppraisalRequestId());
 
         boolean isInvitedAppraiser = invitation.isOwnedBy(userId);
-        boolean isSeller = request.isSeller(userId);
+        boolean isSeller = requestService.isSellerSide(request, userId);
 
         if (!isInvitedAppraiser && !isSeller) {
             throw new AccessDeniedException(
@@ -107,7 +111,7 @@ public class AppraisalInvitationService {
             UUID requestId, UUID sellerId, Pageable pageable) {
         AppraisalRequest request = findRequestById(requestId);
 
-        if (!request.isSeller(sellerId)) {
+        if (!requestService.isSellerSide(request, sellerId)) {
             throw new AccessDeniedException(
                     "You are not allowed to view invitations for this request");
         }
@@ -138,7 +142,7 @@ public class AppraisalInvitationService {
                 invitation.getAppraisalRequestId());
 
         if (!request.isOpen()) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "This appraisal request is no longer available");
         }
 
@@ -169,13 +173,13 @@ public class AppraisalInvitationService {
         AppraisalRequest request = findRequestById(
                 invitation.getAppraisalRequestId());
 
-        if (!request.isSeller(sellerId)) {
+        if (!requestService.isSellerSide(request, sellerId)) {
             throw new AccessDeniedException(
                     "You are not allowed to cancel this invitation");
         }
 
         if (!invitation.isPending()) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Only pending invitations can be cancelled");
         }
 
@@ -192,14 +196,14 @@ public class AppraisalInvitationService {
 
     private void validatePendingAndNotExpired(AppraisalInvitation invitation) {
         if (!invitation.isPending()) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Only pending invitations can be processed");
         }
 
         if (!invitation.getDeadline().isAfter(Instant.now())) {
             invitation.expire();
 
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "This invitation has expired");
         }
     }

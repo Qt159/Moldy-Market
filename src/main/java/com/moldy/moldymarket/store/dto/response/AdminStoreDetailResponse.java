@@ -9,6 +9,7 @@ public record AdminStoreDetailResponse(
         UUID id,
         String name,
         String description,
+        String pickupAddress,
         String logoUrl,
         StoreStatus status,
         UUID ownerId,
