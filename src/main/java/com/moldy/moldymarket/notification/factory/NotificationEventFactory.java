@@ -125,7 +125,14 @@ public class NotificationEventFactory {
         };
         return List.of(create(event.recipientId(), "OfferStatusChanged", type, "OFFER",
                 offer.getId().toString(), offer.getId() + ":" + event.status(), false,
-                title, "Mức giá thương lượng: " + offer.getPrice() + " VND."));
+                title, "Mức giá thương lượng: " + formatVnd(offer.getPrice()) + "."));
+    }
+
+    private static String formatVnd(java.math.BigDecimal amount) {
+        if (amount == null) return "0 ₫";
+        var whole = amount.setScale(0, java.math.RoundingMode.HALF_UP);
+        var formatter = java.text.NumberFormat.getIntegerInstance(java.util.Locale.forLanguageTag("vi-VN"));
+        return formatter.format(whole) + " ₫";
     }
 
     private NotificationEvent create(UUID recipient, String eventType, NotificationType type, String referenceType,

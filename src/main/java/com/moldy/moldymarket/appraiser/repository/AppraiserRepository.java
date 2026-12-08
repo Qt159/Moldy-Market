@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,6 +17,8 @@ import java.util.UUID;
 public interface AppraiserRepository extends JpaRepository<Appraiser, UUID> {
 
     Optional<Appraiser> findByUserId(UUID userId);
+
+    List<Appraiser> findAllByUserIdIn(Collection<UUID> userIds);
 
     boolean existsByUserId(UUID userId);
 

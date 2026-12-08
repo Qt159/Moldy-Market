@@ -31,11 +31,18 @@ public record SubmitAppraisalReportDto(
         List<@NotBlank @Size(max = 2048) @ExternalMediaUrl String> documentUrls,
 
         @Size(max = 10)
-        List<@NotNull UUID> mediaFileIds
+        List<@NotNull UUID> mediaFileIds,
+
+        Boolean confirmOutlierPrice
 
 ) {
     public SubmitAppraisalReportDto(String description, String conditionAssessment, BigDecimal assessedValue,
             List<String> imageUrls, List<String> documentUrls) {
-        this(description, conditionAssessment, assessedValue, imageUrls, documentUrls, null);
+        this(description, conditionAssessment, assessedValue, imageUrls, documentUrls, null, null);
+    }
+
+    public SubmitAppraisalReportDto(String description, String conditionAssessment, BigDecimal assessedValue,
+            List<String> imageUrls, List<String> documentUrls, List<UUID> mediaFileIds) {
+        this(description, conditionAssessment, assessedValue, imageUrls, documentUrls, mediaFileIds, null);
     }
 }
