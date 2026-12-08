@@ -73,6 +73,17 @@ public class AppraisalReportService {
                 || dto.assessedValue().stripTrailingZeros().scale() > 2)) {
             throw new AppException(ErrorCode.INVALID_REQUEST, "The proposed price must be valid for a listing");
         }
+        BigDecimal expectedPrice = request.getExpectedPrice();
+        if (expectedPrice != null && expectedPrice.compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal maxReasonable = expectedPrice.multiply(BigDecimal.valueOf(5));
+            BigDecimal minReasonable = expectedPrice.multiply(new BigDecimal("0.20"));
+            boolean isOutlier = dto.assessedValue().compareTo(maxReasonable) > 0
+                    || dto.assessedValue().compareTo(minReasonable) < 0;
+            if (isOutlier && !Boolean.TRUE.equals(dto.confirmOutlierPrice())) {
+                throw new AppException(ErrorCode.INVALID_REQUEST,
+                        "Assessed value deviates drastically from expected price and requires explicit confirmation");
+            }
+        }
 
         if (dto.mediaFileIds() != null && !dto.mediaFileIds().isEmpty()
                 && ((dto.imageUrls() != null && !dto.imageUrls().isEmpty())

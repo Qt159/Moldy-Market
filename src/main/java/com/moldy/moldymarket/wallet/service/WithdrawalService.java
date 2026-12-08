@@ -77,7 +77,7 @@ public class WithdrawalService {
     @Transactional
     public List<WithdrawalResponse> getMyWithdrawals() {
         UUID callerId = currentUser.findCurrentUser().getId();
-        return walletRepository.findByUserId(callerId)
+        return walletRepository.findFirstByUserIdOrderByIdAsc(callerId)
                 .map(wallet -> withdrawalRepository.findByWalletIdOrderByRequestedAtDesc(wallet.getId())
                         .stream()
                         .map(withdrawalMapper::toWithdrawalResponse)

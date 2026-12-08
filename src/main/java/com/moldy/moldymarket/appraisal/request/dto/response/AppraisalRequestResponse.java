@@ -19,10 +19,37 @@ public record AppraisalRequestResponse(
     Instant deadline,
     Instant createdAt,
     Instant updatedAt,
-    ListingPreview listing
+    ListingPreview listing,
+    UUID assignmentId,
+    String assignmentStatus,
+    String latestReportStatus,
+    BigDecimal latestAssessedValue,
+    String appraiserName
 ) {
+    public AppraisalRequestResponse(
+            UUID id,
+            UUID listingId,
+            UUID sellerId,
+            String description,
+            BigDecimal expectedPrice,
+            AppraisalRequestStatus status,
+            Instant deadline,
+            Instant createdAt,
+            Instant updatedAt,
+            ListingPreview listing
+    ) {
+        this(id, listingId, sellerId, description, expectedPrice, status, deadline, createdAt, updatedAt,
+                listing, null, null, null, null, null);
+    }
+
     public record ListingPreview(
             String title, String description, ProductCondition condition,
-            List<String> images, List<MediaViewResponse> media, boolean pendingAppraisal
-    ) {}
+            List<String> images, List<MediaViewResponse> media, boolean pendingAppraisal,
+            UUID categoryId, String categoryName, BigDecimal referencePrice
+    ) {
+        public ListingPreview(String title, String description, ProductCondition condition,
+                List<String> images, List<MediaViewResponse> media, boolean pendingAppraisal) {
+            this(title, description, condition, images, media, pendingAppraisal, null, null, null);
+        }
+    }
 }

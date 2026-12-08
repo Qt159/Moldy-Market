@@ -16,6 +16,8 @@ public interface WalletRepository extends JpaRepository<Wallet, Long> {
     @Query("select w from Wallet w where w.userId = :userId")
     Optional<Wallet> findByUserId(@Param("userId") UUID userId);
 
+    Optional<Wallet> findFirstByUserIdOrderByIdAsc(UUID userId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select w from Wallet w where w.id = :id")
     Optional<Wallet> findByIdForUpdate(@Param("id") Long id);

@@ -36,6 +36,7 @@ class NotificationEventFactoryOfferTest {
         assertThat(initialEvents).hasSize(1);
         assertThat(initialEvents.get(0).type()).isEqualTo(NotificationType.OFFER_RECEIVED);
         assertThat(initialEvents.get(0).userId()).isEqualTo(recipientId.toString());
+        assertThat(initialEvents.get(0).content()).isEqualTo("Mức giá thương lượng: 850.000 ₫.");
 
         Offer counterOffer = buildOffer(UUID.randomUUID());
         List<NotificationEvent> counterEvents = factory.from(OfferEvent.builder()
