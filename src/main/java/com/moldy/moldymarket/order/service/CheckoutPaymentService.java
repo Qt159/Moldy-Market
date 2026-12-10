@@ -5,10 +5,13 @@ import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
 import com.moldy.moldymarket.order.enums.OrderStatus;
+import com.moldy.moldymarket.order.entity.CheckoutVoucher;
 import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
+import com.moldy.moldymarket.order.repository.CheckoutVoucherRepository;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
+import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
 import com.moldy.moldymarket.product.repository.ProductRepository;
 import com.moldy.moldymarket.voucher.service.VoucherService;
@@ -18,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -30,6 +34,7 @@ public class CheckoutPaymentService {
     private final ApplicationEventPublisher applicationEventPublisher;
     private final VoucherService voucherService;
     private final OrderFundsService orderFundsService;
+    private final CheckoutVoucherRepository checkoutVoucherRepository;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void confirmOnline(UUID checkoutId) {
@@ -70,9 +75,11 @@ public class CheckoutPaymentService {
                     oldStatus, OrderStatus.CONFIRMED));
         }
         checkout.markPaid();
-        if (checkout.getVoucherId() != null) {
-            voucherService.finalizeReservation(checkout.getVoucherId());
-        }
+        applicationEventPublisher.publishEvent(new PaymentCompletedEvent(
+                payment.getId(), checkoutId, payment.getPayerId(), payment.getAmount(), paidAt));
+        List<UUID> voucherIds = checkoutVoucherRepository.findAllByCheckoutGroupId(checkoutId)
+                .stream().map(CheckoutVoucher::getVoucherId).toList();
+        voucherService.finalizeReservations(voucherIds);
         cartService.removePurchasedItems(checkout.getBuyerId(), productIds);
     }
 }

@@ -11,6 +11,7 @@ import com.moldy.moldymarket.order.dto.request.CheckoutGroupRequest;
 import com.moldy.moldymarket.order.dto.response.CheckoutResponse;
 import com.moldy.moldymarket.order.dto.response.OrderSummaryResponse;
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
+import com.moldy.moldymarket.order.entity.CheckoutVoucher;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderItem;
 import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
@@ -19,6 +20,7 @@ import com.moldy.moldymarket.order.event.OrderCreatedEvent;
 import com.moldy.moldymarket.order.mapper.CheckoutMapper;
 import com.moldy.moldymarket.order.mapper.OrderMapper;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
+import com.moldy.moldymarket.order.repository.CheckoutVoucherRepository;
 import com.moldy.moldymarket.order.repository.OrderRepository;
 import com.moldy.moldymarket.payment.dto.response.PaymentResponse;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
@@ -63,6 +65,7 @@ public class CheckoutGroupService {
     ApplicationEventPublisher applicationEventPublisher;
     VoucherService voucherService;
     OfferRepository offerRepository;
+    CheckoutVoucherRepository checkoutVoucherRepository;
 
     @Transactional
     public CheckoutResponse createCheckoutGroup(CheckoutGroupRequest request){
@@ -176,11 +179,16 @@ public class CheckoutGroupService {
             orders.add(order);
         }
 
-        if (request.voucherCode() != null && !request.voucherCode().isBlank() && !acceptedOffersByProductId.isEmpty()) {
+        boolean hasVoucher = VoucherCombinationResolver.hasAnyVoucher(
+                request.platformVoucherCode(), request.storeVoucherCode());
+        if (hasVoucher && !acceptedOffersByProductId.isEmpty()) {
             throw new AppException(ErrorCode.OFFER_VOUCHER_NOT_ALLOWED);
         }
 
-        BigDecimal appliedDiscount = applyVoucherIfPresent(checkoutGroup, orders, request);
+        List<CheckoutVoucher> appliedVouchers = applyVouchers(checkoutGroup, orders, request);
+        BigDecimal appliedDiscount = appliedVouchers.stream()
+                .map(CheckoutVoucher::getDiscountAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         //calculate checkout total from orders
         BigDecimal checkoutTotal = orders.stream().map(Order::getTotalAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -210,6 +218,8 @@ public class CheckoutGroupService {
                 .orders(orderSummaries)
                 .status(checkoutGroup.getStatus())
                 .paymentResponse(paymentResponse)
+                .platformVoucher(findApplied(appliedVouchers, VoucherIssuer.PLATFORM))
+                .storeVoucher(findApplied(appliedVouchers, VoucherIssuer.STORE))
                 .build();
     }
 
@@ -222,6 +232,7 @@ public class CheckoutGroupService {
         if(!user.getId().equals(checkoutGroup.getBuyerId())) throw new AppException(ErrorCode.NOT_ALLOWED_ACCESS_CHECKOUT_GROUP);
 
         PaymentResponse paymentResponse = paymentService.getPaymentByCheckoutGroupId(id);
+        List<CheckoutVoucher> applied = checkoutVoucherRepository.findAllByCheckoutGroupId(id);
         return CheckoutResponse.builder()
                 .id(checkoutGroup.getId())
                 .totalAmount(checkoutGroup.getTotalAmount())
@@ -232,45 +243,112 @@ public class CheckoutGroupService {
                         .map(orderMapper::toSummary).toList())
                 .status(checkoutGroup.getStatus())
                 .paymentResponse(paymentResponse)
+                .platformVoucher(findApplied(applied, VoucherIssuer.PLATFORM))
+                .storeVoucher(findApplied(applied, VoucherIssuer.STORE))
                 .build();
     }
 
-    private BigDecimal applyVoucherIfPresent(CheckoutGroup checkoutGroup, List<Order> orders, CheckoutGroupRequest request) {
-        if (request.voucherCode() == null || request.voucherCode().isBlank()) {
-            checkoutGroup.setPlatformDiscount(BigDecimal.ZERO);
-            return BigDecimal.ZERO;
-        }
-        Voucher voucher = voucherService.validateAndGet(request.voucherCode());
-        boolean isPlatform = voucher.getIssuer() == VoucherIssuer.PLATFORM;
-        List<Order> eligibleOrders;
-        if (isPlatform) {
-            eligibleOrders = orders;
-        } else {
-            UUID voucherStoreId = voucher.getStore() == null ? null : voucher.getStore().getId();
-            if (voucherStoreId == null) {
-                throw new AppException(ErrorCode.VOUCHER_NOT_APPLICABLE);
+    /**
+     * Resolves, validates, and applies up to one platform voucher and one store voucher.
+     * Store voucher is calculated first (on its store's subtotal); the platform voucher
+     * is calculated on the remaining eligible amount afterwards. Both are reserved atomically.
+     */
+    private List<CheckoutVoucher> applyVouchers(CheckoutGroup checkoutGroup, List<Order> orders, CheckoutGroupRequest request) {
+        VoucherCombinationResolver.validateCombination(
+                request.platformVoucherCode(), request.storeVoucherCode());
+
+        String platformCode = request.platformVoucherCode() == null ? null : request.platformVoucherCode().trim();
+        String storeCode = request.storeVoucherCode() == null ? null : request.storeVoucherCode().trim();
+
+        checkoutGroup.setPlatformDiscount(BigDecimal.ZERO);
+
+        Voucher storeVoucher = null;
+        BigDecimal storeDiscount = BigDecimal.ZERO;
+        if (notBlank(storeCode)) {
+            storeVoucher = voucherService.validateAndGet(storeCode);
+            if (storeVoucher.getIssuer() != VoucherIssuer.STORE || storeVoucher.getStore() == null) {
+                throw new AppException(ErrorCode.VOUCHER_NOT_APPLICABLE,
+                        "Store voucher expected but a non-store voucher was provided");
             }
-            eligibleOrders = orders.stream()
+            UUID voucherStoreId = storeVoucher.getStore().getId();
+            List<Order> storeOrders = orders.stream()
                     .filter(order -> voucherStoreId.equals(order.getStoreId()))
                     .toList();
-            if (eligibleOrders.isEmpty()) {
-                throw new AppException(ErrorCode.VOUCHER_STORE_MISMATCH);
+            if (storeOrders.isEmpty()) {
+                throw new AppException(ErrorCode.VOUCHER_STORE_MISMATCH,
+                        "The store voucher's store is not part of this checkout");
             }
+            BigDecimal storeSubtotal = storeOrders.stream()
+                    .map(Order::getTotalAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            storeDiscount = voucherService.calculateDiscount(storeVoucher, storeSubtotal)
+                    .setScale(0, RoundingMode.DOWN);
+            distributeDiscount(storeOrders, storeDiscount, false);
         }
-        BigDecimal eligibleSubtotal = eligibleOrders.stream()
-                .map(Order::getTotalAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal discount = voucherService.calculateDiscount(voucher, eligibleSubtotal)
-                .setScale(0, RoundingMode.DOWN);
-        distributeDiscount(eligibleOrders, discount, isPlatform);
+
+        Voucher platformVoucher = null;
+        BigDecimal platformDiscount = BigDecimal.ZERO;
+        if (notBlank(platformCode)) {
+            platformVoucher = voucherService.validateAndGet(platformCode);
+            if (platformVoucher.getIssuer() != VoucherIssuer.PLATFORM || platformVoucher.getStore() != null) {
+                throw new AppException(ErrorCode.VOUCHER_NOT_APPLICABLE,
+                        "Platform voucher expected but a store voucher was provided");
+            }
+            // Platform voucher applies to the remaining eligible amount (after store discount).
+            BigDecimal remainingEligible = orders.stream()
+                    .map(Order::getTotalAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            platformDiscount = voucherService.calculateDiscount(platformVoucher, remainingEligible)
+                    .setScale(0, RoundingMode.DOWN);
+            distributeDiscount(orders, platformDiscount, true);
+        }
+
+        if (storeVoucher == null && platformVoucher == null) {
+            return List.of();
+        }
+
         boolean reserveForOnline = request.method() == PaymentMethod.ONLINE_BANKING;
-        voucherService.consumeVoucher(voucher, reserveForOnline);
+        List<CheckoutVoucher> applied = new ArrayList<>();
+        if (storeVoucher != null) {
+            voucherService.consumeVoucher(storeVoucher, reserveForOnline);
+            applied.add(new CheckoutVoucher(checkoutGroup.getId(), storeVoucher.getId(),
+                    storeVoucher.getCode(), VoucherIssuer.STORE, storeDiscount));
+        }
+        if (platformVoucher != null) {
+            voucherService.consumeVoucher(platformVoucher, reserveForOnline);
+            applied.add(new CheckoutVoucher(checkoutGroup.getId(), platformVoucher.getId(),
+                    platformVoucher.getCode(), VoucherIssuer.PLATFORM, platformDiscount));
+        }
         checkoutGroupRepository.flush();
-        voucherService.reserveRedemption(voucher.getId(), checkoutGroup.getBuyerId(), checkoutGroup.getId());
-        checkoutGroup.setVoucherId(voucher.getId());
-        checkoutGroup.setVoucherCode(voucher.getCode());
-        checkoutGroup.setPlatformDiscount(isPlatform ? discount : BigDecimal.ZERO);
-        return discount;
+        for (CheckoutVoucher appliedVoucher : applied) {
+            voucherService.reserveRedemption(appliedVoucher.getVoucherId(),
+                    checkoutGroup.getBuyerId(), checkoutGroup.getId());
+        }
+        checkoutVoucherRepository.saveAll(applied);
+
+        // Legacy single-voucher columns kept for compatibility: prefer platform, else store.
+        Voucher legacyVoucher = platformVoucher != null ? platformVoucher : storeVoucher;
+        BigDecimal legacyDiscount = platformVoucher != null ? platformDiscount : storeDiscount;
+        checkoutGroup.setVoucherId(legacyVoucher.getId());
+        checkoutGroup.setVoucherCode(legacyVoucher.getCode());
+        checkoutGroup.setPlatformDiscount(platformVoucher != null ? platformDiscount : BigDecimal.ZERO);
+        checkoutGroup.setDiscountAmount(legacyDiscount);
+        return applied;
+    }
+
+    private static boolean notBlank(String s) {
+        return s != null && !s.isBlank();
+    }
+
+    private CheckoutResponse.AppliedVoucher toApplied(CheckoutVoucher v) {
+        return v == null ? null : new CheckoutResponse.AppliedVoucher(
+                v.getVoucherCode(), v.getVoucherId(), v.getIssuer().name(), v.getDiscountAmount());
+    }
+
+    private CheckoutResponse.AppliedVoucher findApplied(List<CheckoutVoucher> applied, VoucherIssuer issuer) {
+        return applied.stream()
+                .filter(v -> v.getIssuer() == issuer)
+                .findFirst()
+                .map(this::toApplied)
+                .orElse(null);
     }
 
     private void distributeDiscount(List<Order> targetOrders, BigDecimal totalDiscount, boolean isPlatform) {
