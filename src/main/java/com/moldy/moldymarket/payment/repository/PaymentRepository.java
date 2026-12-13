@@ -3,6 +3,7 @@ package com.moldy.moldymarket.payment.repository;
 import com.moldy.moldymarket.payment.entity.Payment;
 import com.moldy.moldymarket.payment.entity.PaymentTransaction;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
+import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -48,6 +49,12 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
             and p.status = com.moldy.moldymarket.payment.enums.PaymentStatus.PENDING
     """)
     int markPaid(@Param("id") UUID id, @Param("paymentTransaction") PaymentTransaction paymentTransaction, @Param("now") Instant now);
+
+    @Query("select p from Payment p where p.method = com.moldy.moldymarket.payment.enums.PaymentMethod.ONLINE_BANKING and p.status = com.moldy.moldymarket.payment.enums.PaymentStatus.PENDING and p.createdAt < :cutoff")
+    List<Payment> findPendingOnlinePaymentsOlderThan(@Param("cutoff") Instant cutoff, org.springframework.data.domain.Pageable pageable);
+
+    @Query("select count(p) from Payment p where p.method = :method and p.status = :status")
+    long countByMethodAndStatus(@Param("method") PaymentMethod method, @Param("status") PaymentStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payment p where p.checkoutGroupId = :checkoutGroupId")

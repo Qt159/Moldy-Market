@@ -121,6 +121,7 @@ public enum ErrorCode {
     VOUCHER_STORE_MISMATCH("VOUCHER_007", "Voucher belongs to another store", HttpStatus.UNPROCESSABLE_ENTITY),
     VOUCHER_ALREADY_USED("VOUCHER_008", "This account has already used or reserved the voucher", HttpStatus.CONFLICT),
     VOUCHER_OUT_OF_STOCK("VOUCHER_004", "Voucher is out of stock", HttpStatus.UNPROCESSABLE_ENTITY),
+    INVALID_VOUCHER_COMBINATION("VOUCHER_009", "Voucher combination is invalid", HttpStatus.BAD_REQUEST),
 
     // ==================== CATEGORY ====================
 

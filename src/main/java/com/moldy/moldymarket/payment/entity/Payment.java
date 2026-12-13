@@ -83,6 +83,30 @@ public class Payment {
 
     }
 
+    public void setStatus(PaymentStatus status) {
+        if (this.status == PaymentStatus.SUCCESSFUL && status != PaymentStatus.SUCCESSFUL) {
+            throw new IllegalStateException("A successful payment cannot be downgraded");
+        }
+        this.status = status;
+    }
+
+    public void confirmPaid(PaymentTransaction transaction, Instant paidAt) {
+        if (this.status != PaymentStatus.PENDING) {
+            throw new IllegalStateException("Payment cannot transition from " + this.status + " to SUCCESSFUL");
+        }
+        this.status = PaymentStatus.SUCCESSFUL;
+        this.paymentTransaction = transaction;
+        this.paidAt = paidAt;
+        this.updatedAt = paidAt;
+    }
+
+    public void markFailed(Instant failedAt) {
+        if (this.status == PaymentStatus.SUCCESSFUL) {
+            throw new IllegalStateException("A successful payment cannot be downgraded or marked failed");
+        }
+        throw new IllegalStateException("Payment failure transition is not supported");
+    }
+
     @PrePersist
     public void onCreate(){
         this.createdAt = Instant.now();
