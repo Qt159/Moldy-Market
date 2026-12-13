@@ -3,10 +3,9 @@ package com.moldy.moldymarket.payment.service;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
 /**
- * Extracts Moldy Market payment references ({@code MM[A-Z0-9]{8}}) from bank transfer fields
- * without guessing ambiguous/incomplete tokens.
+ * Trích xuất mã thanh toán Moldy Market (MM[A-Z0-9]{8}) từ nội dung
+ * chuyển khoản, không tự suy đoán các mã không đầy đủ hoặc không rõ ràng.
  */
 public final class PaymentReferenceParser {
 

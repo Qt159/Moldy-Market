@@ -5,9 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 
-/**
- * Normalizes and validates bank receiving account and optional virtual/sub-account numbers.
- */
+
 public final class AccountMatcher {
 
     private AccountMatcher() {

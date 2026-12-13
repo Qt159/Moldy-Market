@@ -29,15 +29,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.UUID;
 
-/**
- * Core payment processing: runs in its own transaction (REQUIRES_NEW) to atomically:
- *   1. Lock and match the incoming transfer against a pending Payment.
- *   2. Transition Payment → SUCCESSFUL.
- *   3. Confirm checkout, orders, vouchers and cart (via CheckoutPaymentService).
- *   4. Insert a durable PAYMENT_SUCCEEDED outbox event for notification delivery.
- *
- * All four steps commit together or roll back together, eliminating the split-brain
- * risk of Payment=SUCCESSFUL without a confirmed Checkout.
+/* Xử lý thanh toán trong transaction riêng (REQUIRES_NEW):
+    1. Khóa và đối chiếu giao dịch chuyển khoản với Payment đang chờ.
+    2. Chuyển Payment sang SUCCESSFUL.
+    3. Xác nhận Checkout, Order, Voucher và Cart thông qua CheckoutPaymentService.
+    4. Ghi PAYMENT_SUCCEEDED event vào Outbox để xử lý notification.
+    Cả bốn bước cùng commit hoặc rollback, đảm bảo Payment và Checkout nhất quán
  */
 @Slf4j
 @Service
