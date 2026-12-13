@@ -26,10 +26,15 @@ import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.util.MimeTypeUtils;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 import org.springframework.web.socket.sockjs.client.*;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.lang.reflect.Type;
 import java.time.Instant;
@@ -43,10 +48,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "checkout.expiration.enabled=false", "sePay.bank.name=VCB",
-        "sePay.bank.account=0000000001", "sePay.webhook.secret-key=chat-test-only"
+        "sePay.bank.account=0000000001", "sePay.webhook.secret-key=chat-test-only",
+        "security.jwt.secret=chat-integration-test-secret-at-least-32-bytes",
+        "admin.password=chat-test-only", "app.rate-limit.store=memory"
 })
 @AutoConfigureMockMvc
+@Testcontainers
 class ChatRealtimeIntegrationTest {
+    @Container
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16");
+
+    @DynamicPropertySource
+    static void databaseProperties(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        properties.add("spring.datasource.username", POSTGRES::getUsername);
+        properties.add("spring.datasource.password", POSTGRES::getPassword);
+        properties.add("spring.jpa.hibernate.ddl-auto", () -> "create");
+    }
+
     @LocalServerPort int port;
     @Autowired JwtService jwt;
     @Autowired tools.jackson.databind.ObjectMapper json;

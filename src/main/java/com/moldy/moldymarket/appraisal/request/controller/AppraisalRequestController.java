@@ -10,6 +10,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+
+import static com.moldy.moldymarket.config.PaginationConfig.validateSort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -37,8 +39,9 @@ public class AppraisalRequestController {
 
     @PreAuthorize("hasAnyAuthority('" + PermissionConstants.APPRAISAL_REQUEST_CREATE + "', '" + PermissionConstants.APPRAISAL_QUEUE_VIEW + "')")
     @GetMapping("/{requestId}")
-    public ApiResponse<AppraisalRequestResponse> getById(@PathVariable UUID requestId) {
-        return ApiResponse.success(requestService.getById(requestId));
+    public ApiResponse<AppraisalRequestResponse> getById(
+            @PathVariable UUID requestId, @AuthenticationPrincipal CustomUserDetails userDetails) {
+        return ApiResponse.success(requestService.getById(requestId, userDetails.getUserId()));
     }
 
     @PreAuthorize("hasAuthority('" + PermissionConstants.APPRAISAL_REQUEST_CREATE + "')")
@@ -47,14 +50,15 @@ public class AppraisalRequestController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PageableDefault(size = 20, sort = "createdAt") Pageable pageable) {
         return ApiResponse.success(
-                requestService.getMyRequests(userDetails.getUserId(), pageable));
+                requestService.getMyRequests(userDetails.getUserId(), validateSort(pageable, "id", "createdAt")));
     }
 
     @PreAuthorize("hasAuthority('" + PermissionConstants.APPRAISAL_QUEUE_VIEW + "')")
     @GetMapping("/market/open")
     public ApiResponse<Page<AppraisalRequestResponse>> getOpenRequests(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PageableDefault(size = 20, sort = "createdAt") Pageable pageable) {
-        return ApiResponse.success(requestService.getOpenRequests(pageable));
+        return ApiResponse.success(requestService.getOpenRequests(userDetails.getUserId(), validateSort(pageable, "id", "createdAt")));
     }
 
     @PreAuthorize("hasAuthority('" + PermissionConstants.APPRAISAL_REQUEST_CREATE + "')")

@@ -1,6 +1,7 @@
 package com.moldy.moldymarket.chat.config;
 
 import com.moldy.moldymarket.chat.service.ConversationService;
+import com.moldy.moldymarket.security.PermissionConstants;
 import com.moldy.moldymarket.security.jwt.JwtService;
 import com.moldy.moldymarket.security.user.CustomUserDetailsService;
 import lombok.AccessLevel;
@@ -71,7 +72,9 @@ public class StompAuthInterceptor implements ChannelInterceptor {
                 throw new AccessDeniedException("Token is invalid or expired");
             UUID userId = jwtService.extractUserId(token);
             UserDetails user = customUserDetailsService.loadUserById(userId);
-            if(!user.isEnabled() || !user.isAccountNonLocked()) {
+            if (!user.isEnabled() || !user.isAccountNonLocked()
+                    || user.getAuthorities().stream().noneMatch(
+                            authority -> PermissionConstants.CHAT_SEND.equals(authority.getAuthority()))) {
                 throw new AccessDeniedException("Account is disabled or locked");
             }
             return userId;

@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.LinkedHashMap;
@@ -101,6 +102,20 @@ public class GlobalExceptionHandler {
     }
 
 
+    @ExceptionHandler(jakarta.persistence.EntityNotFoundException.class)
+    public ResponseEntity<ApiResponse<ApiError>> handleEntityNotFound(HttpServletRequest request) {
+        return build(ErrorCode.RESOURCE_NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND.getMessage(), request);
+    }
+
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<ApiResponse<ApiError>> handleResponseStatus(
+            org.springframework.web.server.ResponseStatusException exception, HttpServletRequest request) {
+        ErrorCode code = exception.getStatusCode().value() == 404 ? ErrorCode.RESOURCE_NOT_FOUND
+                : exception.getStatusCode().is4xxClientError() ? ErrorCode.INVALID_REQUEST : ErrorCode.INTERNAL_SERVER_ERROR;
+        return ResponseEntity.status(exception.getStatusCode())
+                .body(ApiResponse.failure(code.name(), code.getMessage(), ApiError.of(request.getRequestURI())));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<ApiError>> handleUnexpectedException(
             Exception exception,
@@ -132,6 +147,15 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<ApiError>> handleUnreadableBody(
             HttpMessageNotReadableException exception, HttpServletRequest request) {
         return build(ErrorCode.INVALID_REQUEST, "Request body is missing or malformed", request);
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ApiResponse<ApiError>> handleMethodValidation(
+            HandlerMethodValidationException exception, HttpServletRequest request) {
+        if (exception.isForReturnValue()) {
+            return handleUnexpectedException(exception, request);
+        }
+        return build(ErrorCode.INVALID_REQUEST, "Invalid query or path parameter", request);
     }
 
     // Tham số query/path sai kiểu: ?status=abc, /products/khong-phai-uuid

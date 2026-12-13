@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.order.service;
 
+import com.moldy.moldymarket.adminaudit.AdminAuditEntry.Action;
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
 import com.moldy.moldymarket.cart.service.CartService;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
@@ -14,8 +16,9 @@ import com.moldy.moldymarket.payment.enums.*;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
 import com.moldy.moldymarket.product.entity.*;
 import com.moldy.moldymarket.product.repository.ProductRepository;
-import com.moldy.moldymarket.store.entity.Store;
-import com.moldy.moldymarket.store.repository.StoreRepository;
+import com.moldy.moldymarket.store.service.StoreAccessGuard;
+import com.moldy.moldymarket.security.PermissionConstants;
+import com.moldy.moldymarket.offer.repository.OfferRepository;
 import com.moldy.moldymarket.user.entity.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,11 +40,15 @@ class OrderLifecycleTest {
     @Mock CheckoutGroupRepository checkouts;
     @Mock PaymentRepository payments;
     @Mock ProductRepository products;
-    @Mock StoreRepository stores;
+    @Mock StoreAccessGuard storeAccess;
+    @Mock OfferRepository offerRepository;
     @Mock CurrentUser currentUser;
     @Mock OrderResponseAssembler mapper;
     @Mock CartService carts;
     @Mock ApplicationEventPublisher applicationEventPublisher;
+    @Mock AdminAuditService audit;
+    @Mock OrderFundsService orderFundsService;
+    @Mock com.moldy.moldymarket.voucher.service.VoucherService voucherService;
     @InjectMocks OrderService service;
     UUID checkoutId=UUID.randomUUID(), orderId=UUID.randomUUID(), buyerId=UUID.randomUUID(),
             productId=UUID.randomUUID(), ownerId=UUID.randomUUID(), storeId=UUID.randomUUID();
@@ -66,7 +73,7 @@ class OrderLifecycleTest {
     }
     @Test void storeOwnerCanConfirmAListingPostedByStaff() {
         user.setId(ownerId);
-        when(stores.findById(storeId)).thenReturn(Optional.of(new Store(ownerId,"Store","","")));
+        when(storeAccess.hasStorePermission(storeId, ownerId, PermissionConstants.ORDER_PROCESS)).thenReturn(true);
         service.confirmOrder(orderId);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
         assertThat(order.getConfirmedAt()).isNotNull();
@@ -75,11 +82,16 @@ class OrderLifecycleTest {
     @Test
     void lockingSellerCancelsTheirPendingConfirmationCodOrdersAndReleasesTheHold() {
         var adminId = UUID.randomUUID();
+        var voucherId = UUID.randomUUID();
+        checkout.setVoucherId(voucherId);
         when(orders.findPendingConfirmedIdsOfSeller(ownerId)).thenReturn(List.of(orderId));
 
         int n = service.cancelPendingConfirmedOrdersOfSeller(ownerId, adminId);
 
         assertThat(n).isEqualTo(1);
+        verify(voucherService).restoreConsumed(voucherId);
+        verify(voucherService).releaseRedemption(checkoutId);
+        verify(offerRepository).findAllByCheckoutGroupIdAndProductIdIn(checkoutId, List.of(productId));
         assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(product.getReservedCheckoutId()).isNull();
         assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.CANCELLED);
@@ -115,7 +127,6 @@ class OrderLifecycleTest {
     }
     @Test void listingStaffCannotConfirmInsteadOfTheStoreOwner() {
         user.setId(order.getSellerId());
-        when(stores.findById(storeId)).thenReturn(Optional.of(new Store(ownerId,"Store","","")));
         assertThatThrownBy(()->service.confirmOrder(orderId)).isInstanceOf(RuntimeException.class);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
     }
@@ -131,33 +142,57 @@ class OrderLifecycleTest {
         verify(applicationEventPublisher, times(2)).publishEvent(any(OrderStatusChangedEvent.class));
         verifyNoInteractions(carts);
     }
-    @Test void onlineBankingDeliveryAutomaticallyCompletesOrderWithReturnDeadline() {
+    @Test void onlineBankingDeliveryWaitsForBuyerToStartReturnDeadline() {
         payment.setMethod(PaymentMethod.ONLINE_BANKING);
+        payment.setStatus(PaymentStatus.SUCCESSFUL);
+        order.setPaidAt(Instant.now());
         order.setStatus(OrderStatus.SHIPPING);
         service.markDelivered(orderId);
-        assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.DELIVERED);
         assertThat(order.getDeliveredAt()).isNotNull();
-        assertThat(order.getCompletedAt()).isNotNull();
-        assertThat(order.getReturnDeadline()).isAfter(order.getCompletedAt());
+        assertThat(order.getReturnDeadline()).isNull();
         verify(applicationEventPublisher).publishEvent(new OrderStatusChangedEvent(
-                orderId, buyerId, order.getSellerId(), null, OrderStatus.SHIPPING, OrderStatus.COMPLETED));
+                orderId, buyerId, order.getSellerId(), null, OrderStatus.SHIPPING, OrderStatus.DELIVERED));
+
+        service.confirmReceivedByBuyer(orderId);
+        service.confirmReceivedByBuyer(orderId);
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
+        assertThat(order.getCompletedAt()).isNotNull();
+        assertThat(order.getReturnDeadline()).isEqualTo(order.getCompletedAt().plusSeconds(7 * 24 * 3600));
+        verify(applicationEventPublisher).publishEvent(new OrderStatusChangedEvent(
+                orderId, buyerId, order.getSellerId(), buyerId, OrderStatus.DELIVERED, OrderStatus.COMPLETED));
     }
-    @Test void codCollectionCompletesOnlyAfterDeliveryAndDeletesOnlyItsItems() {
+    @Test void codCollectionKeepsDeliveryStatusAndDeletesOnlyItsItems() {
         order.setStatus(OrderStatus.DELIVERED);
         service.receivedCOD(orderId);
-        assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(order.getReturnDeadline()).isNull();
         assertThat(order.getPaidAt()).isNotNull();
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCESSFUL);
         assertThat(payment.getPaidAt()).isEqualTo(order.getPaidAt());
         assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.PAID);
         assertThat(product.getStatus()).isEqualTo(ProductStatus.SOLD);
+        verify(orderFundsService).recordCollectedPayment(order);
         verify(carts).removePurchasedItems(buyerId,List.of(productId));
+        verify(audit).record(Action.ORDER_COD_COLLECT, orderId, OrderStatus.DELIVERED, OrderStatus.DELIVERED);
+        verifyNoInteractions(applicationEventPublisher);
     }
     @Test void repeatedCollectionCannotConsumeOrRemoveItemsAgain() {
         order.setStatus(OrderStatus.COMPLETED); order.setPaidAt(Instant.now());
         payment.setStatus(PaymentStatus.SUCCESSFUL); checkout.setStatus(CheckoutGroupStatus.PAID);
         service.receivedCOD(orderId);
-        verifyNoInteractions(products,carts);
+        verifyNoInteractions(products,carts,audit,orderFundsService);
+    }
+    @Test void buyerCannotCompleteUncollectedCod() {
+        order.setStatus(OrderStatus.DELIVERED);
+        assertThatThrownBy(() -> service.confirmReceivedByBuyer(orderId))
+                .isInstanceOf(com.moldy.moldymarket.common.exception.AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode",
+                        com.moldy.moldymarket.common.exception.ErrorCode.INVALID_ORDER_STATE);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(order.getPaidAt()).isNull();
+        verifyNoInteractions(products,carts,orderFundsService);
     }
     @Test void onlineOrderCannotBeCollectedAsCod() {
         payment.setMethod(PaymentMethod.ONLINE_BANKING); order.setStatus(OrderStatus.DELIVERED);
@@ -165,12 +200,16 @@ class OrderLifecycleTest {
         verifyNoInteractions(carts);
     }
     @Test void partialCodCollectionKeepsTheOtherOrderAndGroupPending() {
-        order(UUID.randomUUID(),UUID.randomUUID(),BigDecimal.ONE,OrderStatus.PENDING_CONFIRMED);
+        Order other = order(UUID.randomUUID(),UUID.randomUUID(),BigDecimal.ONE,OrderStatus.PENDING_CONFIRMED);
         order.setStatus(OrderStatus.DELIVERED);
         service.receivedCOD(orderId);
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PENDING);
         assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.PAY_ON_DELIVERY);
         verify(carts).removePurchasedItems(buyerId,List.of(productId));
+        service.confirmReceivedByBuyer(orderId);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.COMPLETED);
+        assertThat(other.getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
+        assertThat(other.getPaidAt()).isNull();
     }
     @Test void cancellingUncollectedCodReleasesTheHoldWithoutRemovingCartItems() {
         service.cancelOrderFromBuyer(orderId);

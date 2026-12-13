@@ -63,16 +63,11 @@ public class WithdrawalService {
         if(request.amount().compareTo(BigDecimal.ZERO) <= 0)
             throw new AppException(ErrorCode.WALLET_INVALID_AMOUNT);
         //identify idempotency key to avoid spam request from users, if key is not found, make a request
-        Withdrawal withdrawal = withdrawalRepository.findByIdempotencyKey(request.idempotencyKey())
-                .map(existing -> {
-                    Wallet callerWallet = walletRepository.findByUserId(callerId)
-                            .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
-                    if (!existing.getWalletId().equals(callerWallet.getId())) {
-                        throw new AppException(ErrorCode.FORBIDDEN);
-                    }
-                    return existing;
-                })
-                .orElseGet(() -> doRequestWithdrawal(callerId, request));
+        Wallet wallet = walletRepository.findByUserIdForUpdate(callerId)
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
+        var previous = withdrawalRepository.findByWalletIdAndIdempotencyKey(wallet.getId(), request.idempotencyKey());
+        if (previous.isPresent()) return withdrawalMapper.toWithdrawalResponse(previous.get());
+        Withdrawal withdrawal = doRequestWithdrawal(wallet, request);
 
         //check request for auto-approval
         if(withdrawal.getStatus() == WithdrawalStatus.REQUESTED && checkForAutoApproval(withdrawal)){
@@ -84,7 +79,7 @@ public class WithdrawalService {
     @Transactional
     public List<WithdrawalResponse> getMyWithdrawals() {
         UUID callerId = currentUser.findCurrentUser().getId();
-        return walletRepository.findByUserId(callerId)
+        return walletRepository.findFirstByUserIdOrderByIdAsc(callerId)
                 .map(wallet -> withdrawalRepository.findByWalletIdOrderByRequestedAtDesc(wallet.getId())
                         .stream()
                         .map(withdrawalMapper::toWithdrawalResponse)
@@ -97,7 +92,7 @@ public class WithdrawalService {
         UUID callerId = currentUser.findCurrentUser().getId();
         Wallet callerWallet = walletRepository.findByUserId(callerId)
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
-        Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
+        Withdrawal withdrawal = withdrawalRepository.findByIdForUpdate(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
         if (!withdrawal.getWalletId().equals(callerWallet.getId())) {
             throw new AppException(ErrorCode.FORBIDDEN);
@@ -121,10 +116,7 @@ public class WithdrawalService {
                 .toList();
     }
 
-    private Withdrawal doRequestWithdrawal(UUID userId, WithdrawalRequest request){
-        Wallet wallet = walletRepository.findByUserIdForUpdate(userId)
-                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
-
+    private Withdrawal doRequestWithdrawal(Wallet wallet, WithdrawalRequest request){
         //check if the balance is smaller than request amount
         if(wallet.getAvailableBalance().compareTo(request.amount()) < 0){
             throw new AppException(ErrorCode.INSUFFICIENT_BALANCE);
@@ -144,14 +136,16 @@ public class WithdrawalService {
                 withdrawal.getId(), wallet.getUserId(), WithdrawalStatus.REQUESTED));
 
         //create wallet transaction
-        var walletTransaction = WalletTransaction.create(wallet, TransactionType.WITHDRAWAL_HOLD, request.amount(), "WITHDRAWAL", String.valueOf(withdrawal.getId()), request.idempotencyKey(), "Withdrawal is successful!");
+        var walletTransaction = WalletTransaction.create(wallet, TransactionType.WITHDRAWAL_HOLD,
+                request.amount(), "WITHDRAWAL", String.valueOf(withdrawal.getId()),
+                "wd-hold:" + withdrawal.getId(), "Withdrawal amount held");
         walletTransactionRepository.save(walletTransaction);
 
         return withdrawal;
     }
 
     private boolean checkForAutoApproval(Withdrawal withdrawal){
-        if(!autoApprovalProperties.isEnabled()) return false;
+        if(!autoApprovalProperties.isEnabled() || payoutService.isManualOnly()) return false;
 
         //withdrawal amount is exceeded max withdrawal threshold
         if(withdrawal.getAmount().compareTo(autoApprovalProperties.getMaxAmount()) > 0){
@@ -201,7 +195,7 @@ public class WithdrawalService {
         Wallet wallet = walletRepository.findByIdForUpdate(withdrawal.getWalletId())
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
 
-        wallet.setPendingWithdrawBalance(wallet.getPendingWithdrawBalance().subtract(withdrawal.getAmount()));
+        consumePendingBalance(wallet, withdrawal);
         walletRepository.save(wallet);
 
         withdrawal.setStatus(WithdrawalStatus.COMPLETED);
@@ -231,7 +225,7 @@ public class WithdrawalService {
     private void reverseHold(Withdrawal withdrawal){
         Wallet wallet = walletRepository.findByIdForUpdate(withdrawal.getWalletId())
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
-        wallet.setPendingWithdrawBalance(wallet.getPendingWithdrawBalance().subtract(withdrawal.getAmount()));
+        consumePendingBalance(wallet, withdrawal);
         wallet.setAvailableBalance(wallet.getAvailableBalance().add(withdrawal.getAmount()));
         walletRepository.save(wallet);
 
@@ -244,7 +238,7 @@ public class WithdrawalService {
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(timeout = 30)
     public WithdrawalResponse approve(Long withdrawalId){
-        Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
+        Withdrawal withdrawal = withdrawalRepository.findByIdForUpdate(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
         requireStatus(withdrawal, WithdrawalStatus.REQUESTED);
         withdrawal.setStatus(WithdrawalStatus.PROCESSING);
@@ -253,7 +247,7 @@ public class WithdrawalService {
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(timeout = 30)
     public WithdrawalResponse complete(Long withdrawalId){
-        Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
+        Withdrawal withdrawal = withdrawalRepository.findByIdForUpdate(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
         requireStatus(withdrawal, WithdrawalStatus.PROCESSING);
         Withdrawal done = doComplete(withdrawal);
@@ -264,7 +258,7 @@ public class WithdrawalService {
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(timeout = 30)
     public WithdrawalResponse reject(Long withdrawalId, String reason){
-        Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
+        Withdrawal withdrawal = withdrawalRepository.findByIdForUpdate(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
         requireStatus(withdrawal, WithdrawalStatus.REQUESTED);
         reverseHold(withdrawal);
@@ -282,7 +276,7 @@ public class WithdrawalService {
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(timeout = 30)
     public WithdrawalResponse fail(Long withdrawalId, String reason){
-        Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
+        Withdrawal withdrawal = withdrawalRepository.findByIdForUpdate(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
         requireStatus(withdrawal, WithdrawalStatus.PROCESSING);
         return withdrawalMapper.toWithdrawalResponse(doFail(withdrawal, reason));
@@ -292,5 +286,12 @@ public class WithdrawalService {
         if(withdrawal.getStatus() != status){
             throw new AppException(ErrorCode.INVALID_WITHDRAWAL_STATE);
         }
+    }
+
+    private void consumePendingBalance(Wallet wallet, Withdrawal withdrawal) {
+        if (wallet.getPendingWithdrawBalance().compareTo(withdrawal.getAmount()) < 0) {
+            throw new AppException(ErrorCode.WALLET_INSUFFICIENT_HELD_BALANCE);
+        }
+        wallet.setPendingWithdrawBalance(wallet.getPendingWithdrawBalance().subtract(withdrawal.getAmount()));
     }
 }

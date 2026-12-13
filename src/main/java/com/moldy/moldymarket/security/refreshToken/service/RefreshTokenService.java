@@ -6,6 +6,9 @@ import com.moldy.moldymarket.security.jwt.JwtProperties;
 import com.moldy.moldymarket.security.refreshToken.entity.RefreshToken;
 import com.moldy.moldymarket.security.refreshToken.repository.RefreshTokenRepository;
 import com.moldy.moldymarket.user.entity.User;
+import com.moldy.moldymarket.user.entity.UserStatus;
+import com.moldy.moldymarket.user.repository.UserRepository;
+import org.springframework.security.web.authentication.session.SessionAuthenticationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,6 +20,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.UUID;
 
 @Service
 public class RefreshTokenService {
@@ -25,57 +29,59 @@ public class RefreshTokenService {
 
     private final RefreshTokenRepository refreshTokenRepository;
     private final Duration refreshTokenTtl;
+    private final UserRepository userRepository;
 
     public RefreshTokenService(
             RefreshTokenRepository refreshTokenRepository,
-            JwtProperties jwtProperties
+            JwtProperties jwtProperties,
+            UserRepository userRepository
     ) {
         this.refreshTokenRepository = refreshTokenRepository;
         this.refreshTokenTtl = Duration.ofMillis(jwtProperties.refreshTokenExpiration());
+        this.userRepository = userRepository;
     }
 
     @Transactional
     public String issueToken(User user) {
+        requireActiveAccount(user.getId());
+
         String rawToken = generateRawToken();
-        String hash = hash(rawToken);
 
         refreshTokenRepository.save(
-                new RefreshToken(user, hash, Instant.now().plus(refreshTokenTtl))
+                new RefreshToken(user, hash(rawToken), Instant.now().plus(refreshTokenTtl))
         );
 
         return rawToken;
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = SessionRevokedException.class)
     public RotationResult rotate(String rawToken) {
-        String hash = hash(rawToken);
+        String tokenHash = hash(rawToken);
+        UUID userId = refreshTokenRepository.findUserIdByTokenHash(tokenHash)
+                .orElseThrow(() -> new AppException(ErrorCode.REFRESH_TOKEN_INVALID));
 
-        RefreshToken existing = refreshTokenRepository.findByTokenHash(hash)
+        requireActiveAccount(userId);
+
+        RefreshToken existing = refreshTokenRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> new AppException(
-                        ErrorCode.REFRESH_TOKEN_INVALID, "Refresh token not recognized"
+                        ErrorCode.REFRESH_TOKEN_INVALID
                 ));
+
+        if (existing.isExpired()) {
+            throw new AppException(ErrorCode.REFRESH_TOKEN_EXPIRED);
+        }
 
         if (existing.isRevoked()) {
             refreshTokenRepository.revokeAllActiveByUserId(existing.getUser().getId());
-            throw new AppException(
-                    ErrorCode.REFRESH_TOKEN_REUSED,
-                    "Refresh token reuse detected, all sessions revoked"
-            );
-        }
-
-        if (existing.isExpired()) {
-            throw new AppException(ErrorCode.REFRESH_TOKEN_EXPIRED, "Refresh token expired");
+            throw new SessionRevokedException();
         }
 
         String newRawToken = generateRawToken();
         String newHash = hash(newRawToken);
-
         existing.revoke(newHash);
-        refreshTokenRepository.save(existing);
 
         refreshTokenRepository.save(
-                new RefreshToken(existing.getUser(), newHash, Instant.now().plus(refreshTokenTtl))
-        );
+                new RefreshToken(existing.getUser(), newHash, Instant.now().plus(refreshTokenTtl)));
 
         return new RotationResult(existing.getUser(), newRawToken);
     }
@@ -107,6 +113,24 @@ public class RefreshTokenService {
             return HexFormat.of().formatHex(hashed);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
+    private void requireActiveAccount(UUID userId) {
+        UserStatus status = userRepository.findStatusForUpdate(userId)
+                .map(UserStatus::valueOf)
+                .orElseThrow(() -> new AppException(ErrorCode.REFRESH_TOKEN_INVALID));
+
+        if (status != UserStatus.ACTIVE) {
+            throw new AppException(status == UserStatus.LOCKED
+                    ? ErrorCode.ACCOUNT_LOCKED
+                    : ErrorCode.ACCOUNT_DISABLED);
+        }
+    }
+
+    public static final class SessionRevokedException extends AppException {
+        private SessionRevokedException() {
+            super(ErrorCode.REFRESH_TOKEN_REUSED);
         }
     }
 

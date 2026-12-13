@@ -7,6 +7,7 @@ import com.moldy.moldymarket.wallet.dto.response.EscrowHoldResponse;
 import com.moldy.moldymarket.wallet.service.EscrowService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -26,7 +27,7 @@ public class EscrowController {
     @Operation(summary = "Tạm giữ tiền ký quỹ",
             description = "Tạm giữ tiền thanh toán của người mua vào tài khoản ký quỹ")
     @PostMapping("/hold")
-    public ResponseEntity<ApiResponse<EscrowHoldResponse>> hold(@RequestBody EscrowHoldRequest request) {
+    public ResponseEntity<ApiResponse<EscrowHoldResponse>> hold(@Valid @RequestBody EscrowHoldRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Escrow is holding", escrowService.hold(request)));
     }
 

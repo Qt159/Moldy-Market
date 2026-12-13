@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.user.service;
 
+import com.moldy.moldymarket.security.refreshToken.service.RefreshTokenService;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.response.PagedResponse;
@@ -8,7 +10,6 @@ import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.enums.FileStatus;
 import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
 import com.moldy.moldymarket.role.entity.Role;
-import com.moldy.moldymarket.security.refreshToken.service.RefreshTokenService;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
 import com.moldy.moldymarket.user.dto.request.ChangePasswordRequest;
 import com.moldy.moldymarket.user.dto.request.UpdateProfileRequest;
@@ -251,7 +252,7 @@ class UserServiceTest {
         Authentication auth = mockAuth(userId);
         ChangePasswordRequest request = new ChangePasswordRequest("OldPass123!", "NewPass456!");
 
-        when(userRepository.findById(userId)).thenReturn(Optional.of(sampleUser));
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(sampleUser));
         when(passwordEncoder.matches("OldPass123!", "hashedOldPassword")).thenReturn(true);
         when(passwordEncoder.encode("NewPass456!")).thenReturn("hashedNewPassword");
 
@@ -271,7 +272,7 @@ class UserServiceTest {
         Authentication auth = mockAuth(userId);
         ChangePasswordRequest request = new ChangePasswordRequest("WrongPass!", "NewPass456!");
 
-        when(userRepository.findById(userId)).thenReturn(Optional.of(sampleUser));
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(sampleUser));
         when(passwordEncoder.matches("WrongPass!", "hashedOldPassword")).thenReturn(false);
 
         // Act & Assert
@@ -289,7 +290,7 @@ class UserServiceTest {
         Authentication auth = mockAuth(userId);
         ChangePasswordRequest request = new ChangePasswordRequest("SamePass123!", "SamePass123!");
 
-        when(userRepository.findById(userId)).thenReturn(Optional.of(sampleUser));
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(sampleUser));
         when(passwordEncoder.matches("SamePass123!", "hashedOldPassword")).thenReturn(true);
 
         // Act & Assert

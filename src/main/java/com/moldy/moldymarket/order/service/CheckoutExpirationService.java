@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.order.service;
 
+import com.moldy.moldymarket.offer.repository.OfferRepository;
+
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
@@ -26,6 +28,7 @@ public class CheckoutExpirationService {
     private final PaymentRepository paymentRepository;
     private final ProductRepository productRepository;
     private final VoucherService voucherService;
+    private final OfferRepository offerRepository;
 
     @Transactional
     public boolean expire(UUID checkoutId, Instant now) {
@@ -81,8 +84,11 @@ public class CheckoutExpirationService {
         }
 
         checkout.markExpired();
+        offerRepository.findAllByCheckoutGroupIdAndProductIdIn(checkoutId, productIds)
+                .forEach(offer -> offer.unlinkCheckoutGroup(checkoutId, now));
         if (checkout.getVoucherId() != null) {
             voucherService.releaseReservation(checkout.getVoucherId());
+            voucherService.releaseRedemption(checkoutId);
         }
         return true;
     }

@@ -11,6 +11,7 @@ import com.moldy.moldymarket.store.dto.request.UpdateStoreStatusRequest;
 import com.moldy.moldymarket.store.dto.response.AdminStoreDetailResponse;
 import com.moldy.moldymarket.store.dto.response.PublicStoreResponse;
 import com.moldy.moldymarket.store.dto.response.StoreResponse;
+import com.moldy.moldymarket.store.entity.StoreStatus;
 import com.moldy.moldymarket.store.service.StoreService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -108,9 +109,11 @@ public class StoreController {
     @PreAuthorize("hasAuthority('" + PermissionConstants.USER_STORE_MANAGE + "')")
     @GetMapping
     public ResponseEntity<ApiResponse<PagedResponse<StoreResponse>>> getAllStores(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) StoreStatus status,
             @PageableDefault(size = 20, sort = "createdAt") Pageable pageable) {
         return ResponseEntity.ok(
-                ApiResponse.success(storeService.getAllStores(pageable)));
+                ApiResponse.success(storeService.getAllStores(keyword, status, pageable)));
     }
 
     @Operation(summary = "Khóa hoặc mở khóa cửa hàng",
@@ -124,8 +127,9 @@ public class StoreController {
                 ApiResponse.success(storeService.updateStoreStatus(id, request)));
     }
 
+    @Operation(summary = "Xem chi tiết cửa hàng dành cho quản trị viên")
     @GetMapping("/admin/{storeId}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('" + PermissionConstants.USER_STORE_MANAGE + "')")
     public ResponseEntity<ApiResponse<AdminStoreDetailResponse>> getStoreDetail(
             @PathVariable UUID storeId
     ) {

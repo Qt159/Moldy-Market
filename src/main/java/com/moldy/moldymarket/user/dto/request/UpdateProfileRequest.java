@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.user.dto.request;
 
+import com.moldy.moldymarket.common.validation.ExternalMediaUrl;
+
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -16,6 +18,7 @@ public record UpdateProfileRequest(
         String phone,
 
         @Size(max = 1000, message = "Avatar URL must not exceed 1000 characters")
+        @ExternalMediaUrl
         String avatarUrl,
 
         UUID avatarFileId,

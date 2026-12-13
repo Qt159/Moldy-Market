@@ -2,6 +2,7 @@ package com.moldy.moldymarket.store.service;
 
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.role.entity.Role;
 import com.moldy.moldymarket.role.repository.RoleRepository;
 import com.moldy.moldymarket.security.RoleConstants;
@@ -23,14 +24,28 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mapstruct.factory.Mappers;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -230,5 +245,74 @@ class StoreServiceTest {
 
         // Assert
         assertThat(sampleStore.getStatus()).isEqualTo(StoreStatus.BLOCKED);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("should filter stores by escaped keyword and status and return PagedResponse")
+    void should_getAllStores_when_keywordAndStatusProvided() {
+        Pageable requested = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "name"));
+        StoreResponse mapped = createStoreResponse(storeId, ownerId, "Tech Store", "Great electronics", "123 Main St", StoreStatus.ACTIVE);
+
+        when(storeRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(sampleStore), requested, 1));
+        when(storeMapper.toResponse(sampleStore)).thenReturn(mapped);
+
+        PagedResponse<StoreResponse> result = storeService.getAllStores(" Tech_50% ", StoreStatus.ACTIVE, requested);
+
+        assertThat(result.content()).containsExactly(mapped);
+        assertThat(result.page()).isEqualTo(1);
+        assertThat(result.size()).isEqualTo(10);
+        assertThat(result.hasNext()).isFalse();
+        assertThat(result.totalElements()).isEqualTo(1L);
+
+        ArgumentCaptor<Specification<Store>> specCaptor = ArgumentCaptor.forClass(Specification.class);
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(storeRepository).findAll(specCaptor.capture(), pageableCaptor.capture());
+
+        assertThat(pageableCaptor.getValue().getSort())
+                .isEqualTo(Sort.by(Sort.Direction.ASC, "name"));
+
+        Root<Store> root = mock(Root.class);
+        CriteriaQuery<?> query = mock(CriteriaQuery.class);
+        CriteriaBuilder cb = mock(CriteriaBuilder.class);
+        Path<String> namePath = mock(Path.class);
+        Path<Object> statusPath = mock(Path.class);
+        Expression<String> lowerName = mock(Expression.class);
+        Predicate nameLike = mock(Predicate.class);
+        Predicate statusEq = mock(Predicate.class);
+        Predicate combined = mock(Predicate.class);
+
+        when(root.<String>get("name")).thenReturn(namePath);
+        when(root.get("status")).thenReturn(statusPath);
+        when(cb.lower(namePath)).thenReturn(lowerName);
+        when(cb.like(lowerName, "%tech\\_50\\%%", '\\')).thenReturn(nameLike);
+        when(cb.equal(statusPath, StoreStatus.ACTIVE)).thenReturn(statusEq);
+        when(cb.and(nameLike, statusEq)).thenReturn(combined);
+
+        Predicate built = specCaptor.getValue().toPredicate(root, query, cb);
+
+        assertThat(built).isSameAs(combined);
+        verify(cb).like(lowerName, "%tech\\_50\\%%", '\\');
+        verify(cb).equal(statusPath, StoreStatus.ACTIVE);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("should fallback to createdAt DESC when store sort field is not whitelisted")
+    void should_fallbackSort_when_storeSortNotWhitelisted() {
+        Pageable requested = PageRequest.of(1, 20, Sort.by(Sort.Direction.ASC, "ownerId"));
+        when(storeRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(1, 20), 0));
+
+        PagedResponse<StoreResponse> result = storeService.getAllStores(requested);
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(storeRepository).findAll(any(Specification.class), pageableCaptor.capture());
+
+        assertThat(pageableCaptor.getValue().getSort())
+                .isEqualTo(Sort.by(Sort.Direction.DESC, "createdAt"));
+        assertThat(result.page()).isEqualTo(2);
+        assertThat(result.totalElements()).isEqualTo(0L);
     }
 }

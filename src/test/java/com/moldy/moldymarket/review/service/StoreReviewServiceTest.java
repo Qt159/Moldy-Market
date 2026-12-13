@@ -3,6 +3,7 @@ package com.moldy.moldymarket.review.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.moldy.moldymarket.common.exception.AppException;
@@ -26,6 +27,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
@@ -138,13 +141,26 @@ class StoreReviewServiceTest {
                 .comment("Nice")
                 .createdAt(Instant.now())
                 .build();
-        when(reviewRepository.findAllByStoreIdOrderByCreatedAtDesc(storeId)).thenReturn(List.of(r1, r2));
+        var page = PageRequest.of(0, 1);
+        when(reviewRepository.findStoreReviews(storeId, null, false, page))
+                .thenReturn(new PageImpl<>(List.of(r1), page, 2));
+        var fiveStars = mock(StoreReviewRepository.RatingCount.class);
+        when(fiveStars.getRating()).thenReturn(r1.getRating());
+        when(fiveStars.getReviewCount()).thenReturn(1L);
+        when(fiveStars.getCommentCount()).thenReturn(1L);
+        var fourStars = mock(StoreReviewRepository.RatingCount.class);
+        when(fourStars.getRating()).thenReturn(r2.getRating());
+        when(fourStars.getReviewCount()).thenReturn(1L);
+        when(fourStars.getCommentCount()).thenReturn(1L);
+        when(reviewRepository.countStoreRatings(storeId)).thenReturn(List.of(fiveStars, fourStars));
 
-        var summary = reviewService.getStoreReviews(storeId);
+        var summary = reviewService.getStoreReviews(storeId, null, false, page);
 
         assertThat(summary.storeId()).isEqualTo(storeId);
         assertThat(summary.reviewCount()).isEqualTo(2);
         assertThat(summary.averageRating()).isEqualTo(4.5);
-        assertThat(summary.reviews()).hasSize(2);
+        assertThat(summary.reviews()).hasSize(1);
+        assertThat(summary.hasNext()).isTrue();
+        assertThat(summary.commentCount()).isEqualTo(2L);
     }
 }

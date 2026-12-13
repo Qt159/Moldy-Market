@@ -15,6 +15,8 @@ import java.time.Instant;
 @AllArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE)
 @Entity
+@Table(uniqueConstraints = @UniqueConstraint(name = "uq_withdrawal_wallet_idempotency",
+        columnNames = {"wallet_id", "idempotency_key"}))
 public class Withdrawal {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -39,8 +41,11 @@ public class Withdrawal {
     @Column(nullable = false, length = 20)
     WithdrawalStatus status = WithdrawalStatus.REQUESTED;
 
-    @Column(name = "idempotency_key", nullable = false, unique = true)
+    @Column(name = "idempotency_key", nullable = false)
     String idempotencyKey;
+
+    @Version
+    Long version;
 
     @Column(name = "rejecttion_reason", length = 255)
     String rejectionReason;

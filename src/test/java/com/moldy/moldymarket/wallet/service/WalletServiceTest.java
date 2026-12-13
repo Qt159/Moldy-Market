@@ -78,10 +78,21 @@ class WalletServiceTest {
     }
 
     @Test
+    void getMyWalletReusesExistingWalletSafely() {
+        WalletResponse expected = mock(WalletResponse.class);
+        when(currentUser.findCurrentUser()).thenReturn(user);
+        when(walletRepository.findFirstByUserIdOrderByIdAsc(userId)).thenReturn(Optional.of(wallet));
+        when(walletMapper.toWalletResponse(wallet)).thenReturn(expected);
+
+        assertThat(walletService.getMyWallet()).isSameAs(expected);
+        verify(walletRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void creditDisputeRefundAddsBalanceAndRecordsRefundTransactionIdempotently() {
         UUID orderId = UUID.randomUUID();
         when(walletTransactionRepository.existsByIdempotencyKey("dispute-refund:" + orderId)).thenReturn(false);
-        when(walletRepository.findByUserId(userId)).thenReturn(Optional.of(wallet));
+        when(walletRepository.findFirstByUserIdOrderByIdAsc(userId)).thenReturn(Optional.of(wallet));
         when(walletRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(wallet));
 
         walletService.creditDisputeRefund(userId, orderId, "ORD-REF01", BigDecimal.valueOf(150000));

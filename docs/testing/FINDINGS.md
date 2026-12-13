@@ -144,8 +144,9 @@ Quy ước mức độ nghiêm trọng:
 ## QA-010 · AuthenticationService.register truyền user.getId() thay vì savedUser.getId() vào createWalletForUser
 
 - **Mức độ**: `P1`
-- **Vị trí**: `com.moldy.moldymarket.user.service.AuthenticationService.java` (dòng 139).
-- **Mô tả**:
+- **Trạng thái**: Đã sửa ngày 04/12/2026. Test hồi quy trong `AuthenticationServiceTest` đã được bật lại.
+- **Vị trí**: `com.moldy.moldymarket.user.service.AuthenticationService.java`, phương thức `register`.
+- **Mô tả lúc phát hiện**:
   - Trong phương thức `register`, sau khi lưu entity:
     ```java
     User savedUser = userRepository.save(user);
@@ -156,4 +157,4 @@ Quy ước mức độ nghiêm trọng:
 - **Cách tái hiện**:
   - Chạy unit test cô lập hoặc luồng đăng ký tài khoản với repository mock: `walletService.createWalletForUser(null)` được gọi, dẫn đến ví được tạo với `userId = null` hoặc ném lỗi vi phạm ràng buộc dữ liệu.
 - **Hành vi mong đợi**: Phải gọi `walletService.createWalletForUser(savedUser.getId())`.
-- **Kế hoạch kiểm thử**: Đánh dấu `@Disabled("QA-010")` cho test case mong đợi `createWalletForUser(savedUser.getId())` trong `AuthenticationServiceTest` cho đến khi production code được sửa.
+- **Kiểm thử hồi quy**: Repository trả về bản ghi có UUID và để nguyên đối tượng đầu vào. Test xác nhận ví được tạo với UUID trên bản ghi đã lưu.

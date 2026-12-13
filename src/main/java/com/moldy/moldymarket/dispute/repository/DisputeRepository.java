@@ -15,6 +15,9 @@ public interface DisputeRepository extends JpaRepository<DisputeRequest, UUID> {
 
     Optional<DisputeRequest> findByOrderId(UUID orderId);
 
+    @Query("select d.orderId from DisputeRequest d where d.id = :id")
+    Optional<UUID> findOrderIdByDisputeId(@Param("id") UUID id);
+
     @Query("""
         select d from DisputeRequest d
         where d.buyerId = :buyerId

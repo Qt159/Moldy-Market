@@ -22,5 +22,11 @@ public interface AppraisalRequestMapper {
             UUID sellerId
     );
 
+    @Mapping(target = "listing", ignore = true)
+    @Mapping(target = "assignmentId", ignore = true)
+    @Mapping(target = "assignmentStatus", ignore = true)
+    @Mapping(target = "latestReportStatus", ignore = true)
+    @Mapping(target = "latestAssessedValue", ignore = true)
+    @Mapping(target = "appraiserName", ignore = true)
     AppraisalRequestResponse toResponse(AppraisalRequest entity);
 }

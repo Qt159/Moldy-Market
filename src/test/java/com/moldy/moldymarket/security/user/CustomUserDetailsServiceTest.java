@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.security.user;
 
+import com.moldy.moldymarket.store.entity.Store;
+import com.moldy.moldymarket.store.entity.StoreStatus;
 import com.moldy.moldymarket.permission.entity.GrantType;
 import com.moldy.moldymarket.permission.repository.RolePermissionRepository;
 import com.moldy.moldymarket.role.entity.Role;
@@ -78,6 +80,9 @@ class CustomUserDetailsServiceTest {
                 )).thenReturn(List.of("PRODUCT:CREATE", "PRODUCT:UPDATE"));
 
         StoreStaff staff = mock(StoreStaff.class);
+        Store store = mock(Store.class);
+        when(store.getStatus()).thenReturn(StoreStatus.ACTIVE);
+        when(staff.getStore()).thenReturn(store);
         when(staff.getPermissions()).thenReturn(Set.of("STORE:MANAGE_ORDERS"));
         when(storeStaffRepository.findByUserId(userId)).thenReturn(Optional.of(staff));
 

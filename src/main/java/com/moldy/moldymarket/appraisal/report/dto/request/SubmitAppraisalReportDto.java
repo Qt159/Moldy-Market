@@ -1,5 +1,6 @@
 package com.moldy.moldymarket.appraisal.report.dto.request;
 
+import com.moldy.moldymarket.common.validation.ExternalMediaUrl;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -24,17 +25,24 @@ public record SubmitAppraisalReportDto(
         BigDecimal assessedValue,
 
         @Size(max = 10)
-        List<String> imageUrls,
+        List<@NotBlank @Size(max = 2048) @ExternalMediaUrl String> imageUrls,
 
         @Size(max = 10)
-        List<String> documentUrls,
+        List<@NotBlank @Size(max = 2048) @ExternalMediaUrl String> documentUrls,
 
         @Size(max = 10)
-        List<@NotNull UUID> mediaFileIds
+        List<@NotNull UUID> mediaFileIds,
+
+        Boolean confirmOutlierPrice
 
 ) {
     public SubmitAppraisalReportDto(String description, String conditionAssessment, BigDecimal assessedValue,
             List<String> imageUrls, List<String> documentUrls) {
-        this(description, conditionAssessment, assessedValue, imageUrls, documentUrls, null);
+        this(description, conditionAssessment, assessedValue, imageUrls, documentUrls, null, null);
+    }
+
+    public SubmitAppraisalReportDto(String description, String conditionAssessment, BigDecimal assessedValue,
+            List<String> imageUrls, List<String> documentUrls, List<UUID> mediaFileIds) {
+        this(description, conditionAssessment, assessedValue, imageUrls, documentUrls, mediaFileIds, null);
     }
 }

@@ -1,0 +1,50 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Security response headers for one Moldy Market frontend distribution.
+
+Parameters:
+  PolicyName:
+    Type: String
+  ApiOrigin:
+    Type: String
+    AllowedPattern: 'https://[a-zA-Z0-9.-]+(:[0-9]+)?'
+  ChatWebSocketOrigin:
+    Type: String
+    AllowedPattern: 'wss://[a-zA-Z0-9.-]+(:[0-9]+)?'
+  MediaOrigins:
+    Type: String
+    Description: Space-delimited HTTPS origins for signed uploads and browser media.
+    AllowedPattern: 'https://[a-zA-Z0-9.-]+(:[0-9]+)?( https://[a-zA-Z0-9.-]+(:[0-9]+)?)*'
+
+Resources:
+  FrontendSecurityHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Ref PolicyName
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub >-
+              default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self';
+              frame-ancestors 'none'; form-action 'self'; style-src 'self' 'unsafe-inline';
+              img-src 'self' blob: data: ${ApiOrigin} ${MediaOrigins};
+              font-src 'self'; media-src 'self' ${ApiOrigin} ${MediaOrigins};
+              connect-src 'self' ${ApiOrigin} ${ChatWebSocketOrigin} ${MediaOrigins};
+              frame-src 'self' ${ApiOrigin}
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: strict-origin-when-cross-origin
+            Override: true
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: false
+            Preload: false
+            Override: true
+
+Outputs:
+  PolicyId:
+    Value: !Ref FrontendSecurityHeaders

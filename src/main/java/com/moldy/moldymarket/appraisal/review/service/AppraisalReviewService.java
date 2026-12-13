@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.appraisal.review.service;
 
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.appraisal.assignment.entity.AppraisalAssignment;
 import com.moldy.moldymarket.appraisal.assignment.enums.AppraisalAssignmentStatus;
 import com.moldy.moldymarket.appraisal.assignment.repository.AppraisalAssignmentRepository;
@@ -39,8 +41,7 @@ public class AppraisalReviewService {
             CreateAppraisalReviewDto dto) {
         AppraisalAssignment assignment = assignmentRepository
                 .findByIdForUpdate(assignmentId)
-                .orElseThrow(() -> new IllegalStateException(
-                        "Appraisal assignment not found"));
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND, "Appraisal assignment not found"));
 
         validateSeller(assignment, sellerId);
         validateAssignmentCompleted(assignment);
@@ -69,8 +70,7 @@ public class AppraisalReviewService {
 
         AppraisalReview review = reviewRepository
                 .findByAssignmentId(assignmentId)
-                .orElseThrow(() -> new IllegalStateException(
-                        "Appraisal review not found"));
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND, "Appraisal review not found"));
 
         return reviewMapper.toResponse(review);
     }
@@ -92,16 +92,14 @@ public class AppraisalReviewService {
 
     private AppraisalAssignment findAssignment(UUID assignmentId) {
         return assignmentRepository.findById(assignmentId)
-                .orElseThrow(() -> new IllegalStateException(
-                        "Appraisal assignment not found"));
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND, "Appraisal assignment not found"));
     }
 
     private void validateSeller(
             AppraisalAssignment assignment,
             UUID sellerId) {
         if (!assignment.getSellerId().equals(sellerId)) {
-            throw new IllegalStateException(
-                    "You are not the owner of this assignment");
+            throw new AppException(ErrorCode.FORBIDDEN, "You are not the owner of this assignment");
         }
     }
 
@@ -111,14 +109,13 @@ public class AppraisalReviewService {
         boolean isAppraiser = assignment.getAppraiserId().equals(userId);
 
         if (!isSeller && !isAppraiser) {
-            throw new IllegalStateException(
-                    "You are not allowed to access this review");
+            throw new AppException(ErrorCode.FORBIDDEN, "You are not allowed to access this review");
         }
     }
 
     private void validateAssignmentCompleted(AppraisalAssignment assignment) {
         if (assignment.getStatus() != AppraisalAssignmentStatus.COMPLETED) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Only completed assignments can be reviewed");
         }
     }
@@ -128,14 +125,14 @@ public class AppraisalReviewService {
                 assignmentId, AppraisalReportStatus.ACCEPTED);
 
         if (!accepted) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "An accepted appraisal report is required before reviewing");
         }
     }
 
     private void validateReviewNotExists(UUID assignmentId) {
         if (reviewRepository.existsByAssignmentId(assignmentId)) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "This assignment has already been reviewed");
         }
     }

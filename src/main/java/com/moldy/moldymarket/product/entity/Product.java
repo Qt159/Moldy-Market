@@ -36,14 +36,20 @@ public class Product {
     @Column(nullable = false, length = 150)
     UUID categoryId;
 
+    @Column(name = "catalog_variant_key", length = 120)
+    String catalogVariantKey;
+
     @Column(nullable = false, length = 150)
     String title;
 
-    @Column(nullable = false, length = 150)
+    @Column(nullable = false, length = 2000)
     String description;
 
     @Column(nullable = false, precision = 14, scale = 2)
     BigDecimal price;
+
+    @Column(name = "verified_appraiser_id")
+    UUID verifiedAppraiserId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -113,7 +119,7 @@ public class Product {
         this.storeId = storeId;
         this.categoryId = categoryId;
         this.title = title;
-        this.description = description;
+        this.description = description == null ? "" : description;
         this.price = price;
         this.condition = condition;
         this.pricingStrategy = pricingStrategy;
@@ -126,6 +132,13 @@ public class Product {
 
     public void update(String title, String description, BigDecimal price, ProductCondition condition,
                        List<String> images, Map<String, Object> attributes) {
+        if ((title != null && !Objects.equals(this.title, title))
+                || (description != null && !Objects.equals(this.description, description))
+                || (condition != null && this.condition != condition)
+                || (images != null && !Objects.equals(this.images, images))
+                || (attributes != null && !Objects.equals(this.attributes, attributes))) {
+            verifiedAppraiserId = null;
+        }
         if (title != null) this.title = title;
         if (description != null) this.description = description;
         if (price != null) this.price = price;
@@ -142,7 +155,24 @@ public class Product {
         this.updatedAt = Instant.now();
     }
 
+    public void changeCatalogVariant(String key) {
+        if (!Objects.equals(catalogVariantKey, key)) {
+            catalogVariantKey = key;
+            verifiedAppraiserId = null;
+        }
+    }
+
+    public void publishAfterAppraisal(BigDecimal assessedValue, UUID appraiserProfileId) {
+        if (status != ProductStatus.PENDING_APPRAISAL) {
+            throw new AppException(ErrorCode.PRODUCT_STATUS_LOCKED);
+        }
+        price = assessedValue;
+        verifiedAppraiserId = Objects.requireNonNull(appraiserProfileId);
+        changeStatus(ProductStatus.ACTIVE);
+    }
+
     public void setImageFileIds(List<UUID> imageFileIds) {
+        if (!Objects.equals(this.imageFileIds, imageFileIds)) verifiedAppraiserId = null;
         this.imageFileIds = imageFileIds == null ? new ArrayList<>() : new ArrayList<>(imageFileIds);
     }
 
@@ -243,7 +273,7 @@ public class Product {
     }
 
     private void refreshSearchFields() {
-        this.titleSearch = SearchTextNormalizer.normalize(titleSearch);
+        this.titleSearch = SearchTextNormalizer.normalize(title);
         this.searchText = titleSearch + " " + SearchTextNormalizer.normalize(description);
     }
 }

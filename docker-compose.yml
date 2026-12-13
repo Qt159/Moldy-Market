@@ -28,6 +28,24 @@ services:
       - "127.0.0.1:1025:1025"   # SMTP
       - "127.0.0.1:8025:8025"   # giao diện xem mail: http://localhost:8025
 
+  s3-local:
+    image: chrislusf/seaweedfs:4.22
+    profiles: [local-s3]
+    restart: unless-stopped
+    command:
+      - mini
+      - -dir=/data
+      - -s3.allowedOrigins=http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174
+    environment:
+      # Test-only credentials shared with the Spring local profile.
+      AWS_ACCESS_KEY_ID: moldy-local
+      AWS_SECRET_ACCESS_KEY: moldy-local-s3-dev-only
+      S3_BUCKET: moldy-market-local
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - moldy_market_local_s3_data:/data
 
 volumes:
   moldy_market_postgres_data:
+  moldy_market_local_s3_data:

@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @RequiredArgsConstructor
@@ -32,6 +33,7 @@ public class WalletService {
     WalletMapper walletMapper;
     TransferEvidenceService transferEvidenceService;
     CurrentUser currentUser;
+    ConcurrentHashMap<UUID, Object> walletInitLocks = new ConcurrentHashMap<>();
 
     //Whenever users are created, their wallet is also created
     public void createWalletForUser(UUID userId){
@@ -138,15 +140,22 @@ public class WalletService {
     }
 
     private Wallet getOrCreateWallet(UUID userId) {
-        return walletRepository.findByUserId(userId).orElseGet(() -> {
-            Wallet wallet = new Wallet();
-            wallet.setUserId(userId);
-            try {
-                return walletRepository.saveAndFlush(wallet);
-            } catch (DataIntegrityViolationException ex) {
-                return walletRepository.findByUserId(userId)
-                        .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
-            }
-        });
+        var existing = walletRepository.findFirstByUserIdOrderByIdAsc(userId);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        Object lock = walletInitLocks.computeIfAbsent(userId, ignored -> new Object());
+        synchronized (lock) {
+            return walletRepository.findFirstByUserIdOrderByIdAsc(userId).orElseGet(() -> {
+                Wallet wallet = new Wallet();
+                wallet.setUserId(userId);
+                try {
+                    return walletRepository.saveAndFlush(wallet);
+                } catch (DataIntegrityViolationException ex) {
+                    return walletRepository.findFirstByUserIdOrderByIdAsc(userId)
+                            .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
+                }
+            });
+        }
     }
 }

@@ -41,17 +41,27 @@ public record CreateProductRequest(
         @Size(max = 10, message = "A product can have at most 10 media files")
         List<@NotNull UUID> imageFileIds,
 
-        Boolean allowOffer
+        Boolean allowOffer,
+        Boolean requestAppraisal,
+        @Size(max = 120) @Pattern(regexp = "[a-z0-9]+(?:-[a-z0-9]+)*") String catalogVariantKey
 ) {
     public CreateProductRequest(UUID storeId, UUID categoryId, String title, String description,
             BigDecimal price, ProductCondition condition, PricingStrategy pricingStrategy,
             List<String> images, Map<String, Object> attributes) {
-        this(storeId, categoryId, title, description, price, condition, pricingStrategy, images, attributes, null, null);
+        this(storeId, categoryId, title, description, price, condition, pricingStrategy, images, attributes, null, null, null, null);
     }
 
     public CreateProductRequest(UUID storeId, UUID categoryId, String title, String description,
             BigDecimal price, ProductCondition condition, PricingStrategy pricingStrategy,
             List<String> images, Map<String, Object> attributes, List<UUID> imageFileIds) {
-        this(storeId, categoryId, title, description, price, condition, pricingStrategy, images, attributes, imageFileIds, null);
+        this(storeId, categoryId, title, description, price, condition, pricingStrategy, images, attributes, imageFileIds, null, null, null);
+    }
+
+    public CreateProductRequest(UUID storeId, UUID categoryId, String title, String description,
+            BigDecimal price, ProductCondition condition, PricingStrategy pricingStrategy,
+            List<String> images, Map<String, Object> attributes, List<UUID> imageFileIds,
+            Boolean allowOffer, Boolean requestAppraisal) {
+        this(storeId, categoryId, title, description, price, condition, pricingStrategy, images, attributes,
+                imageFileIds, allowOffer, requestAppraisal, null);
     }
 }

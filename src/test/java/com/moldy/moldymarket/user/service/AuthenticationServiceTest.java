@@ -22,7 +22,6 @@ import com.moldy.moldymarket.userrole.entity.UserRole;
 import com.moldy.moldymarket.userrole.repository.UserRoleRepository;
 import com.moldy.moldymarket.wallet.service.WalletService;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -111,6 +110,8 @@ class AuthenticationServiceTest {
         when(userDetails.getUser()).thenReturn(sampleUser);
         when(auth.getPrincipal()).thenReturn(userDetails);
         when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class))).thenReturn(auth);
+        when(userRepository.findPasswordHashForUpdate(sampleUser.getId()))
+                .thenReturn(Optional.of(sampleUser.getPasswordHash()));
         when(jwtService.generateAccessToken(sampleUser)).thenReturn("access-token-xyz");
         when(refreshTokenService.issueToken(sampleUser)).thenReturn("refresh-token-abc");
 
@@ -271,12 +272,10 @@ class AuthenticationServiceTest {
 
         verify(userRoleRepository).save(any(UserRole.class));
         verify(emailVerificationService).sendInitialCode(savedUser);
-        // Current production code passes mappedUser.getId() (which is null) instead of savedUser.getId() (QA-010)
-        verify(walletService).createWalletForUser(mappedUser.getId());
+        verify(walletService).createWalletForUser(savedUser.getId());
     }
 
     @Test
-    @Disabled("QA-010: AuthenticationService.register passes unpersisted user.getId() (null) instead of savedUser.getId() to createWalletForUser")
     @DisplayName("should create wallet using generated savedUser ID when user is registered")
     void should_createWalletWithGeneratedUserId_when_registerSucceeds() {
         // Arrange

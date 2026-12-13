@@ -1,5 +1,9 @@
 package com.moldy.moldymarket.common.storage.service;
 
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
+import java.util.concurrent.Semaphore;
+
 import org.springframework.stereotype.Component;
 
 import javax.imageio.ImageIO;
@@ -18,6 +22,7 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 
 @Component
 public class FileContentValidator {
+    private final Semaphore decoders = new Semaphore(2);
 
     private static final long MAX_IMAGE_PIXELS = 16_000_000L;
     private static final Map<String, String> MIME_FORMATS = Map.of(
@@ -26,6 +31,15 @@ public class FileContentValidator {
             "image/webp", "webp");
 
     public void validate(String contentType, InputStream input) throws IOException {
+        if (!decoders.tryAcquire()) throw new AppException(ErrorCode.TOO_MANY_REQUESTS);
+        try {
+            validateContent(contentType, input);
+        } finally {
+            decoders.release();
+        }
+    }
+
+    private void validateContent(String contentType, InputStream input) throws IOException {
         if ("application/pdf".equals(contentType)) {
             validatePdf(input);
             return;

@@ -1,5 +1,8 @@
 package com.moldy.moldymarket.config;
 
+import com.moldy.moldymarket.appraiser.entity.Appraiser;
+import com.moldy.moldymarket.appraiser.enums.AppraiserStatus;
+import com.moldy.moldymarket.appraiser.repository.AppraiserRepository;
 import com.moldy.moldymarket.role.entity.Role;
 import com.moldy.moldymarket.role.repository.RoleRepository;
 import com.moldy.moldymarket.security.AdminProperties;
@@ -36,6 +39,7 @@ public class RoleInitializer {
     private final RoleRepository roleRepository;
     private final UserRepository userRepository;
     private final UserRoleRepository userRoleRepository;
+    private final AppraiserRepository appraiserRepository;
     private final PasswordEncoder passwordEncoder;
     private final AdminProperties adminProperties;
 
@@ -45,6 +49,7 @@ public class RoleInitializer {
     public void init() {
         initRoles();
         initAdmin();
+        syncApprovedAppraiserRoles();
     }
 
     public void initRoles() {
@@ -76,5 +81,29 @@ public class RoleInitializer {
         userRoleRepository.save(new UserRole(savedAdmin, adminRole, null));
 
         log.info("System admin created: {}", email);
+    }
+
+    private void syncApprovedAppraiserRoles() {
+        List<Appraiser> approvedAppraisers = appraiserRepository.findAllByStatusIn(
+                List.of(AppraiserStatus.ACTIVE, AppraiserStatus.INACTIVE)
+        );
+        if (approvedAppraisers.isEmpty()) {
+            return;
+        }
+        Role appraiserRole = roleRepository.findByName(RoleConstants.APPRAISER)
+                .orElseThrow(() -> new IllegalStateException("APPRAISER role not found after seeding"));
+        int grantedCount = 0;
+        for (Appraiser appraiser : approvedAppraisers) {
+            if (userRoleRepository.existsByUserIdAndRole_Name(appraiser.getUserId(), RoleConstants.APPRAISER)) {
+                continue;
+            }
+            userRepository.findById(appraiser.getUserId()).ifPresent(user ->
+                    userRoleRepository.save(new UserRole(user, appraiserRole, null))
+            );
+            grantedCount++;
+        }
+        if (grantedCount > 0) {
+            log.info("Backfilled APPRAISER role for {} approved appraiser(s)", grantedCount);
+        }
     }
 }

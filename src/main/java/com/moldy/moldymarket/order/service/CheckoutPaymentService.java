@@ -29,6 +29,7 @@ public class CheckoutPaymentService {
     private final CartService cartService;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final VoucherService voucherService;
+    private final OrderFundsService orderFundsService;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void confirmOnline(UUID checkoutId) {
@@ -63,6 +64,7 @@ public class CheckoutPaymentService {
             order.setPaidAt(paidAt);
             order.setConfirmedAt(paidAt);
             order.setUpdatedAt(paidAt);
+            orderFundsService.recordCollectedPayment(order);
             applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
                     order.getId(), order.getBuyerId(), order.getSellerId(), null,
                     oldStatus, OrderStatus.CONFIRMED));

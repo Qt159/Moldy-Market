@@ -24,6 +24,7 @@ public interface StoreStaffRepository extends JpaRepository<StoreStaff, UUID> {
     Optional<StoreStaff> findByIdAndStoreId(UUID id, UUID storeId);
 
     // Tìm thông tin staff theo userId (để nạp quyền ủy quyền lúc đăng nhập & xem quyền của mình)
+    @EntityGraph(attributePaths = "store")
     Optional<StoreStaff> findByUserId(UUID userId);
 
     long countByStoreId(UUID storeId);}

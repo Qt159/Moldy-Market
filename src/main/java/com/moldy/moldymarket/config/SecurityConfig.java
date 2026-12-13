@@ -79,17 +79,19 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.GET,
                                     "/api/v1/categories",
                                     "/api/v1/categories/{id:[0-9a-fA-F-]+}",
+                                    "/api/v1/catalog/variants",
+                                    "/api/v1/catalog/variants/{key}/price-references",
                                     "/api/v1/products",
                                     "/api/v1/products/search",
                                     "/api/v1/products/suggest",
                                     "/api/v1/products/{id:[0-9a-fA-F-]+}",
                                     "/api/v1/stores/{id:[0-9a-fA-F-]+}",
+                                    "/api/v1/appraisers/{id:[0-9a-fA-F-]+}",
                                     "/api/v1/reviews/stores/{id:[0-9a-fA-F-]+}",
                                     "/api/vouchers/available")
                             .permitAll()
                             .requestMatchers("/chat/**").permitAll()
                             .requestMatchers("/api/v1/payment_transactions/webhook/**").permitAll()
-                            .requestMatchers(HttpMethod.GET, "/api/v1/stores/{id}").permitAll()
                             .anyRequest().authenticated();
                 })
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -129,8 +131,8 @@ public class SecurityConfig {
             @Value("${app.cors.allowed-origins}") List<String> allowedOrigins) {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(allowedOrigins);
-        //
         config.setAllowCredentials(true);
+        config.validateAllowCredentials();
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-Moldy-Auth"));
         config.setExposedHeaders(List.of("Retry-After"));

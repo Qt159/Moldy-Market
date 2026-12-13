@@ -1,0 +1,3235 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Checklist kiểm thử | Moldy Market</title>
+    <style>
+      :root {
+        --canvas: #f5f5ef;
+        --surface: #fffefa;
+        --ink: #172c24;
+        --muted: #505f57;
+        --line: #d9e0d7;
+        --green: #174437;
+        --accent: #e5f1d2;
+        --mono: "Cascadia Mono", Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font:
+          1rem/1.6 "Segoe UI",
+          system-ui,
+          sans-serif;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      a {
+        color: var(--green);
+        text-underline-offset: 0.18em;
+      }
+      a:hover {
+        text-decoration-thickness: 2px;
+      }
+      :focus-visible {
+        outline: 3px solid #287758;
+        outline-offset: 3px;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      code {
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+        background: #eef2ec;
+        color: #234737;
+        font: 0.87em var(--mono);
+        overflow-wrap: anywhere;
+      }
+      .page {
+        max-width: 1280px;
+        padding: 2rem clamp(1rem, 5vw, 4rem) 4rem;
+        margin: auto;
+      }
+      .masthead {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(15rem, 22rem);
+        align-items: end;
+        gap: 1.5rem;
+        padding: clamp(1.25rem, 4vw, 2.5rem);
+        background: var(--green);
+        border-radius: 16px;
+        color: #fffefa;
+      }
+      .brand {
+        margin: 0 0 0.75rem;
+        color: var(--accent);
+        font-weight: 700;
+        letter-spacing: 0.03em;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font:
+          500 clamp(2.15rem, 5vw, 3.6rem)/1.05 Georgia,
+          "Times New Roman",
+          serif;
+        letter-spacing: -0.045em;
+        text-wrap: balance;
+      }
+      .scope {
+        margin-top: 0.75rem;
+        color: #e0eae3;
+      }
+      .progress-panel {
+        padding: 1rem;
+        border: 1px solid #6e8c7d;
+        border-radius: 10px;
+      }
+      .progress-top {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+        align-items: baseline;
+      }
+      .progress-top strong {
+        font-size: 1.375rem;
+        font-variant-numeric: tabular-nums;
+      }
+      progress {
+        display: block;
+        width: 100%;
+        height: 0.5rem;
+        appearance: none;
+        margin: 0.625rem 0 0.875rem;
+        border: 0;
+        border-radius: 1rem;
+        background: #375c50;
+        overflow: hidden;
+      }
+      progress::-webkit-progress-bar {
+        background: #375c50;
+      }
+      progress::-webkit-progress-value {
+        background: #d5edac;
+      }
+      progress::-moz-progress-bar {
+        background: #d5edac;
+      }
+      .counts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem 0.75rem;
+        color: #e0eae3;
+        font-size: 0.875rem;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 14rem minmax(0, 1fr);
+        gap: clamp(1rem, 3vw, 2rem);
+        margin-top: 1.5rem;
+      }
+      .sidebar {
+        align-self: start;
+        position: sticky;
+        top: 1rem;
+      }
+      .nav-title {
+        margin: 0 0 0.5rem 0.75rem;
+        font-size: 1rem;
+      }
+      .phase-nav {
+        display: grid;
+        gap: 0.125rem;
+      }
+      .phase-nav a {
+        display: grid;
+        grid-template-columns: 1.7rem minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 0.5rem;
+        min-height: 44px;
+        padding: 0.35rem 0.75rem;
+        border-radius: 8px;
+        text-decoration: none;
+        line-height: 1.3;
+        font-size: 0.925rem;
+      }
+      .phase-nav a:hover {
+        background: #e8eee3;
+      }
+      .phase-letter,
+      .case-id {
+        font: 700 0.875rem var(--mono);
+        color: #35604d;
+      }
+      .phase-count {
+        font-size: 0.8rem;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .local-note {
+        margin: 0.75rem 0.75rem 0;
+        color: var(--muted);
+        font-size: 0.875rem;
+      }
+      .guide,
+      .tools,
+      .case,
+      .report {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .guide,
+      .report {
+        padding: 0.125rem 1rem;
+      }
+      .guide > summary,
+      .report > summary {
+        padding: 0.625rem 0;
+        min-height: 44px;
+        font-weight: 650;
+      }
+      .guide p,
+      .report p {
+        color: var(--muted);
+      }
+      .guide ul {
+        margin: 0;
+        padding: 0 0 0.75rem 1.25rem;
+      }
+      .build {
+        font-size: 0.9rem;
+        margin-bottom: 0.75rem;
+      }
+      .tools {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(10rem, auto) auto;
+        gap: 0.75rem;
+        align-items: end;
+        margin: 0.75rem 0 1.5rem;
+        padding: 0.75rem;
+      }
+      .field {
+        display: grid;
+        gap: 0.25rem;
+        min-width: 0;
+        color: var(--muted);
+        font-size: 0.875rem;
+        font-weight: 650;
+      }
+      input,
+      select,
+      textarea,
+      button {
+        min-height: 44px;
+        max-width: 100%;
+        border: 1px solid #a0aea4;
+        border-radius: 6px;
+        padding: 0.5rem 0.65rem;
+        background: #fff;
+        color: var(--ink);
+        font-size: 0.95rem;
+        font-weight: 450;
+      }
+      button {
+        background: var(--green);
+        color: #fff;
+        border-color: var(--green);
+        font-weight: 650;
+      }
+      button:hover {
+        background: #245b49;
+      }
+      .phase {
+        scroll-margin-top: 1rem;
+        margin-bottom: 1.75rem;
+      }
+      .phase-heading {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.75rem;
+        margin-bottom: 0.625rem;
+      }
+      .phase-heading h2 {
+        font-size: clamp(1.25rem, 2.25vw, 1.5rem);
+        font-weight: 700;
+        line-height: 1.35;
+        letter-spacing: -0.02em;
+      }
+      .phase-total {
+        white-space: nowrap;
+        color: var(--muted);
+        font-size: 0.875rem;
+      }
+      .case + .case {
+        margin-top: 0.5rem;
+      }
+      .case > summary {
+        list-style: none;
+      }
+      .case > summary::-webkit-details-marker {
+        display: none;
+      }
+      .case-summary {
+        display: grid;
+        grid-template-columns: 2.55rem minmax(0, 1fr) auto 0.75rem;
+        align-items: center;
+        column-gap: 0.75rem;
+        min-height: 50px;
+        padding: 0.65rem 0.875rem;
+        border-radius: 9px;
+      }
+      .case-summary:hover {
+        background: #f3f6f0;
+      }
+      .case-summary::after {
+        content: "";
+        width: 0.4rem;
+        height: 0.4rem;
+        border: solid var(--muted);
+        border-width: 0 1.5px 1.5px 0;
+        transform: translateY(-0.1rem) rotate(45deg);
+        justify-self: center;
+      }
+      .case[open] > summary::after {
+        transform: translateY(0.1rem) rotate(225deg);
+      }
+      .case[open] > summary {
+        border-bottom: 1px solid var(--line);
+        border-radius: 9px 9px 0 0;
+      }
+      .case-title {
+        font-weight: 650;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+      }
+      .status {
+        border-radius: 1rem;
+        background: #eaeee9;
+        color: #46554c;
+        padding: 0.15rem 0.55rem;
+        font-size: 0.74rem;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .status[data-status="pass"] {
+        background: #e1f0d8;
+        color: #265128;
+      }
+      .status[data-status="fail"] {
+        background: #fbe7e4;
+        color: #882e26;
+      }
+      .status[data-status="blocked"] {
+        background: #f9edcf;
+        color: #64470d;
+      }
+      .case-body {
+        padding: 1rem;
+      }
+      .case-body h3 {
+        font-size: 0.95rem;
+        margin: 0 0 0.35rem;
+      }
+      .steps,
+      .outcome ul {
+        margin: 0;
+        padding-left: 1.25rem;
+      }
+      .steps li + li,
+      .outcome li + li {
+        margin-top: 0.2rem;
+      }
+      .steps li::marker {
+        color: #3c6855;
+        font-weight: 700;
+      }
+      .outcome {
+        margin-top: 0.875rem;
+        padding: 0.625rem 0.875rem;
+        border-left: 3px solid #779d65;
+        background: #eff4e9;
+      }
+      .results {
+        display: grid;
+        grid-template-columns: minmax(8.5rem, 10rem) minmax(0, 1fr);
+        gap: 0.75rem;
+        align-items: start;
+        margin-top: 1rem;
+      }
+      textarea {
+        resize: vertical;
+        width: 100%;
+      }
+      .feedback {
+        color: var(--muted);
+        margin-top: -0.75rem;
+        margin-bottom: 1rem;
+        font-size: 0.9rem;
+      }
+      .empty {
+        padding: 1rem;
+        color: var(--muted);
+      }
+      .report {
+        margin-top: 1.5rem;
+      }
+      .report pre {
+        background: #eef2ec;
+        padding: 0.75rem;
+        font: 0.85rem/1.5 var(--mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .report p {
+        padding: 0 0 0.75rem;
+      }
+      @media (max-width: 850px) {
+        .page {
+          padding-top: 1rem;
+        }
+        .layout {
+          grid-template-columns: 1fr;
+          gap: 1rem;
+        }
+        .sidebar {
+          position: static;
+        }
+        .phase-nav {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 620px) {
+        .masthead {
+          grid-template-columns: 1fr;
+          gap: 1rem;
+        }
+        .tools {
+          grid-template-columns: minmax(0, 1fr) auto;
+        }
+        .search-field {
+          grid-column: 1 / -1;
+        }
+        .case-summary {
+          column-gap: 0.375rem;
+          padding-inline: 0.65rem;
+          grid-template-columns: 2.1rem minmax(0, 1fr) auto 0.6rem;
+        }
+        .case-title {
+          font-size: 0.92rem;
+        }
+        .results {
+          grid-template-columns: 1fr;
+        }
+        .phase-nav a {
+          padding-inline: 0.5rem;
+          gap: 0.25rem;
+        }
+      }
+      @media (max-width: 360px) {
+        .phase-nav,
+        .tools {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media print {
+        body {
+          background: white;
+          font-size: 10pt;
+        }
+        .page,
+        .masthead,
+        .case-body {
+          padding: 0;
+        }
+        .masthead {
+          display: block;
+          background: white;
+          color: var(--ink);
+        }
+        .scope,
+        .brand {
+          color: var(--ink);
+        }
+        .progress-panel,
+        .sidebar,
+        .tools,
+        .feedback,
+        .case-summary::after,
+        .results {
+          display: none;
+        }
+        .layout {
+          display: block;
+        }
+        .case {
+          break-inside: avoid;
+          padding: 0.4rem;
+        }
+        .case > summary {
+          padding: 0.25rem 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="masthead">
+        <div>
+          <p class="brand">Moldy Market</p>
+          <h1>Checklist kiểm thử<br />thủ công</h1>
+          <p class="scope">User Frontend, Admin Frontend và API</p>
+        </div>
+        <div class="progress-panel">
+          <div class="progress-top">
+            <span>Đã ghi kết quả</span
+            ><strong id="progress-count">0 / 49</strong>
+          </div>
+          <progress
+            id="progress"
+            value="0"
+            max="49"
+            aria-label="Số ca đã ghi kết quả"
+          ></progress>
+          <div class="counts">
+            <span><b id="pass-count">0</b> PASS</span>
+            <span><b id="fail-count">0</b> FAIL</span>
+            <span><b id="blocked-count">0</b> BLOCKED</span>
+          </div>
+        </div>
+      </header>
+      <div class="layout">
+        <aside class="sidebar">
+          <h2 class="nav-title">Luồng kiểm thử</h2>
+          <nav class="phase-nav" aria-label="Luồng kiểm thử">
+            <a href="#phase-A"
+              ><span class="phase-letter">A</span><span>Chuẩn bị</span
+              ><span class="phase-count" aria-label="Số ca">4</span></a
+            >
+            <a href="#phase-B"
+              ><span class="phase-letter">B</span><span>Tài khoản</span
+              ><span class="phase-count" aria-label="Số ca">7</span></a
+            >
+            <a href="#phase-C"
+              ><span class="phase-letter">C</span><span>Gian hàng và chợ</span
+              ><span class="phase-count" aria-label="Số ca">5</span></a
+            >
+            <a href="#phase-D"
+              ><span class="phase-letter">D</span><span>Chat và giỏ hàng</span
+              ><span class="phase-count" aria-label="Số ca">5</span></a
+            >
+            <a href="#phase-E"
+              ><span class="phase-letter">E</span><span>Đơn hàng và ví</span
+              ><span class="phase-count" aria-label="Số ca">9</span></a
+            >
+            <a href="#phase-F"
+              ><span class="phase-letter">F</span><span>Thẩm định</span
+              ><span class="phase-count" aria-label="Số ca">7</span></a
+            >
+            <a href="#phase-G"
+              ><span class="phase-letter">G</span><span>Admin</span
+              ><span class="phase-count" aria-label="Số ca">9</span></a
+            >
+            <a href="#phase-H"
+              ><span class="phase-letter">H</span
+              ><span>Rà chung và ghi lỗi</span
+              ><span class="phase-count" aria-label="Số ca">3</span></a
+            >
+          </nav>
+          <p class="local-note" id="storage-note">
+            Kết quả và ghi chú được lưu trong trình duyệt này.
+          </p>
+        </aside>
+        <main>
+          <noscript
+            ><p class="empty">
+              Bật JavaScript để tìm kiếm và lưu kết quả.
+            </p></noscript
+          >
+          <details class="guide">
+            <summary>Cách dùng checklist</summary>
+            <ul>
+              <li>
+                Đi theo luồng A đến H. Nếu một ca bị chặn, tiếp tục các ca độc
+                lập.
+              </li>
+              <li>
+                Chọn PASS khi kết quả đúng, FAIL khi sai, hoặc BLOCKED khi thiếu
+                điều kiện. Ghi lại bước lỗi đầu tiên.
+              </li>
+              <li>
+                Dùng môi trường local hoặc test riêng. Với thanh toán, hoàn
+                tiền, rút tiền và upload, dùng giao dịch, tài khoản và tệp mẫu.
+                Lưu mã đơn, sản phẩm và hồ sơ để đối chiếu.
+              </li>
+            </ul>
+            <p class="build">
+              Đối chiếu 04/12/2026 · User <code>2f7d73e</code> · Admin
+              <code>eec2c99</code> · Backend <code>14d495e</code>
+            </p>
+          </details>
+          <div class="tools" id="filter-tools" hidden>
+            <label class="field search-field"
+              >Tìm ca kiểm thử
+              <input
+                id="search"
+                type="search"
+                placeholder="Ví dụ COD, G04, đăng nhập"
+              />
+            </label>
+            <label class="field"
+              >Lọc kết quả
+              <select id="status-filter">
+                <option value="all">Tất cả</option>
+                <option value="pending">Chưa chạy</option>
+                <option value="pass">PASS</option>
+                <option value="fail">FAIL</option>
+                <option value="blocked">BLOCKED</option>
+              </select>
+            </label>
+            <button id="download" type="button">Tải kết quả</button>
+          </div>
+          <p id="filter-feedback" class="feedback" role="status" hidden></p>
+          <section class="phase" id="phase-A" aria-labelledby="heading-A">
+            <div class="phase-heading">
+              <h2 id="heading-A">A. Chuẩn bị</h2>
+              <span class="phase-total">4 ca</span>
+            </div>
+            <details class="case" id="A01" open>
+              <summary class="case-summary">
+                <span class="case-id">A01</span
+                ><span class="case-title">Khởi động</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Bật Docker Desktop.</li>
+                  <li>
+                    Trong repo Backend chạy
+                    <code>docker compose up -d postgres redis mailpit</code> nếu
+                    các dịch vụ chưa chạy.
+                  </li>
+                  <li>
+                    Mở cấu hình local đang dùng của Backend và chạy ứng dụng ở
+                    cổng <code>8080</code>.
+                  </li>
+                  <li>
+                    Kiểm tra
+                    <a
+                      href="http://localhost:8080/v3/api-docs"
+                      target="_blank"
+                      rel="noopener"
+                      >OpenAPI local</a
+                    >
+                    nếu Swagger được bật.
+                  </li>
+                  <li>
+                    Nếu Backend báo thiếu bảng với
+                    <code>ddl-auto=validate</code>, ghi BLOCKED và dùng DB test
+                    đã có schema phù hợp.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      Backend phản hồi ở cổng <code>8080</code> và các dịch vụ
+                      cần cho bài test đã sẵn sàng.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế A01">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú A01"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="A02">
+              <summary class="case-summary">
+                <span class="case-id">A02</span
+                ><span class="case-title">Mở hai giao diện</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Trong repo User chạy
+                    <code
+                      >npm run dev -- --host localhost --port 5173
+                      --strictPort</code
+                    >.
+                  </li>
+                  <li>
+                    Trong repo Admin chạy
+                    <code
+                      >npm run dev -- --host 127.0.0.1 --port 5174
+                      --strictPort</code
+                    >.
+                  </li>
+                  <li>
+                    Mở
+                    <a
+                      href="http://localhost:5173"
+                      target="_blank"
+                      rel="noopener"
+                      >User</a
+                    >,
+                    <a
+                      href="http://127.0.0.1:5174/login"
+                      target="_blank"
+                      rel="noopener"
+                      >Admin</a
+                    >
+                    và
+                    <a
+                      href="http://localhost:8025"
+                      target="_blank"
+                      rel="noopener"
+                      >Mailpit</a
+                    >
+                    nếu Backend gửi SMTP local.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>User và Admin mở đúng địa chỉ.</li>
+                    <li>Mailpit mở được nếu dùng SMTP local.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế A02">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú A02"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="A03">
+              <summary class="case-summary">
+                <span class="case-id">A03</span
+                ><span class="case-title">Chuẩn bị vai trò</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Dùng hồ sơ trình duyệt riêng cho <strong>Mua A</strong>,
+                    <strong>Shop B</strong>, <strong>Chuyên gia C</strong> và
+                    <strong>Admin</strong>.
+                  </li>
+                  <li>
+                    Chuẩn bị thêm <strong>Mua D</strong> để thử cách ly dữ liệu,
+                    một <strong>Nhân viên E</strong> để thử quyền shop và
+                    <strong>Shop F</strong> cho đơn nhiều shop.
+                  </li>
+                  <li>
+                    Các vai trò ngoài Admin bắt đầu bằng tài khoản User đã xác
+                    minh email.
+                  </li>
+                  <li>Admin dùng tài khoản local đã được cấp.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      Có phiên trình duyệt riêng cho từng vai trò và tài khoản
+                      mẫu để dùng cho các ca sau.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế A03">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú A03"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="A04">
+              <summary class="case-summary">
+                <span class="case-id">A04</span
+                ><span class="case-title">Đặt tên dữ liệu</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Dùng tiền tố <code>QA-YYYYMMDD</code>.</li>
+                  <li>
+                    Tạo sản phẩm riêng cho <strong>COD</strong>,
+                    <strong>chuyển khoản</strong>, <strong>hủy đơn</strong>,
+                    <strong>thẩm định</strong>, <strong>kiểm duyệt</strong> và
+                    <strong>giữ chỗ</strong>.
+                  </li>
+                  <li>
+                    Dùng thêm hai sản phẩm từ hai shop nếu thử đơn nhiều shop.
+                  </li>
+                  <li>
+                    Dành hai đơn đã hoàn tất để thử hai quyết định khiếu nại.
+                  </li>
+                  <li>Chuẩn bị ảnh mẫu và danh mục đang hoạt động.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      Có dữ liệu mẫu cho các nhánh sẽ chạy và có thể nhận diện
+                      bằng tiền tố đã chọn.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế A04">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú A04"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+          </section>
+          <section class="phase" id="phase-B" aria-labelledby="heading-B">
+            <div class="phase-heading">
+              <h2 id="heading-B">B. Đăng ký, đăng nhập và hồ sơ</h2>
+              <span class="phase-total">7 ca</span>
+            </div>
+            <details class="case" id="B01">
+              <summary class="case-summary">
+                <span class="case-id">B01</span
+                ><span class="case-title"
+                  >Đăng ký User tại <code>/register</code></span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Thử email sai định dạng hoặc xác nhận mật khẩu không khớp.
+                  </li>
+                  <li>Sửa dữ liệu và gửi với email test mới.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>trường sai được báo rõ.</li>
+                    <li>Đăng ký hợp lệ chuyển sang xác minh email.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế B01">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú B01"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="B02">
+              <summary class="case-summary">
+                <span class="case-id">B02</span
+                ><span class="case-title"
+                  >Xác minh email tại <code>/verify-email</code></span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Lấy OTP từ email test hoặc Mailpit.</li>
+                  <li>
+                    Thử một mã sai, dùng chức năng gửi lại nếu cần, sau đó nhập
+                    mã hợp lệ mới nhất.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>mã sai bị từ chối.</li>
+                    <li>Mã đúng kích hoạt tài khoản.</li>
+                    <li>Có thể đăng nhập mà không cần Admin duyệt.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế B02">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú B02"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="B03">
+              <summary class="case-summary">
+                <span class="case-id">B03</span
+                ><span class="case-title"
+                  >Đăng nhập User tại <code>/login</code></span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Thử mật khẩu sai rồi mật khẩu đúng.</li>
+                  <li>
+                    Tải lại trang đã đăng nhập, sau đó đăng xuất và mở
+                    <code>/orders</code>.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      báo lỗi khi sai mật khẩu, duy trì phiên hợp lệ sau tải lại
+                      và yêu cầu đăng nhập sau khi đăng xuất.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế B03">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú B03"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="B04">
+              <summary class="case-summary">
+                <span class="case-id">B04</span
+                ><span class="case-title"
+                  >Quên mật khẩu tại <code>/forgot-password</code></span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Yêu cầu OTP, đổi mật khẩu bằng mã hợp lệ, đăng nhập lại với
+                    mật khẩu mới.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>mật khẩu mới dùng được và mật khẩu cũ bị từ chối.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế B04">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú B04"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="B05">
+              <summary class="case-summary">
+                <span class="case-id">B05</span
+                ><span class="case-title">Hồ sơ cá nhân</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Vào <code>/profile/edit</code>, cập nhật thông tin mẫu và
+                    ảnh đại diện nếu kho ảnh đã cấu hình.
+                  </li>
+                  <li>
+                    Xem <code>/profile</code> và
+                    <code>/account/settings</code> sau khi tải lại.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>thông tin đã lưu hiện lại và ảnh tải được.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế B05">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú B05"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="B06">
+              <summary class="case-summary">
+                <span class="case-id">B06</span
+                ><span class="case-title">Đăng nhập Admin</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Mở <code>/dashboard</code> khi chưa có phiên, thử đăng nhập
+                    bằng tài khoản User, rồi bằng Admin.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      chuyển sang login khi chưa đăng nhập, từ chối tài khoản
+                      thường, Admin vào đúng trang.
+                    </li>
+                    <li>
+                      Đăng xuất Admin rồi kiểm tra phiên User vẫn hoạt động ở
+                      địa chỉ User đã ghi tại A02.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế B06">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú B06"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="B07">
+              <summary class="case-summary">
+                <span class="case-id">B07</span
+                ><span class="case-title">Phiên hết hạn</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Để trang Admin hoặc User mở lâu hơn thời hạn access token
+                    đang cấu hình rồi mở một trang cần quyền.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>phiên được gia hạn nếu refresh cookie còn hiệu lực.</li>
+                    <li>
+                      Khi đã đăng xuất, trang riêng tư yêu cầu đăng nhập lại.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế B07">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú B07"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+          </section>
+          <section class="phase" id="phase-C" aria-labelledby="heading-C">
+            <div class="phase-heading">
+              <h2 id="heading-C">C. Người bán và chợ</h2>
+              <span class="phase-total">5 ca</span>
+            </div>
+            <details class="case" id="C01">
+              <summary class="case-summary">
+                <span class="case-id">C01</span
+                ><span class="case-title">Mở gian hàng</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Shop B đăng nhập và vào <code>/open-store</code>, tạo shop.
+                  </li>
+                  <li>
+                    Vào <code>/store/profile</code> cập nhật mô tả và địa chỉ
+                    nhận hàng.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      vào được khu vực quản lý và trang công khai hiện thông tin
+                      mới sau tải lại.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế C01">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú C01"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="C02">
+              <summary class="case-summary">
+                <span class="case-id">C02</span
+                ><span class="case-title">Đăng và sửa sản phẩm</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Shop B vào <code>/store/products/new</code>, chọn danh mục,
+                    tải ảnh mẫu, điền tình trạng và giá.
+                  </li>
+                  <li>Lưu rồi sửa giá hoặc mô tả.</li>
+                  <li>
+                    Thử ẩn và hiện lại trên một bài mẫu trong danh sách sản phẩm
+                    của tài khoản hoặc của shop.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      danh sách shop và chợ công khai phản ánh đúng dữ liệu và
+                      trạng thái.
+                    </li>
+                    <li>
+                      Nếu luồng cho chọn định giá tự động, thử với mẫu đã có giá
+                      tham chiếu và rà giá gợi ý trước khi lưu.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế C02">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú C02"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="C03">
+              <summary class="case-summary">
+                <span class="case-id">C03</span
+                ><span class="case-title">Quyền nhân viên</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Vào <code>/store/staff</code>, thêm E theo cách UI hỗ trợ và
+                    cấp một nhóm quyền giới hạn, ví dụ xem đơn hoặc xử lý đề
+                    nghị giá.
+                  </li>
+                  <li>
+                    Đăng nhập E để thử việc được cấp và một việc ngoài quyền,
+                    rồi thu quyền từ tài khoản chủ shop.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      E chỉ thao tác được trong phạm vi được cấp và mất quyền
+                      sau khi thu.
+                    </li>
+                    <li>Thử bằng tài khoản mẫu qua UI.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế C03">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú C03"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="C04">
+              <summary class="case-summary">
+                <span class="case-id">C04</span
+                ><span class="case-title">Duyệt chợ</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Mua A mở <code>/</code>, <code>/products</code>, mở một danh
+                    mục và trang shop công khai.
+                  </li>
+                  <li>
+                    Tìm bằng tên sản phẩm mẫu, thử từ khóa không có kết quả, lọc
+                    giá/tình trạng theo các lựa chọn UI, đổi trang nếu đủ dữ
+                    liệu.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      kết quả đúng bộ lọc, trạng thái rỗng rõ ràng, mở đúng chi
+                      tiết.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế C04">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú C04"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="C05">
+              <summary class="case-summary">
+                <span class="case-id">C05</span
+                ><span class="case-title">Yêu thích và so sánh</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Mua A thêm rồi bỏ yêu thích, kiểm tra
+                    <code>/wishlist</code>.
+                  </li>
+                  <li>
+                    Thêm tối đa 3 sản phẩm vào so sánh rồi thử thêm sản phẩm thứ
+                    tư, bỏ một mục và thử lại.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>yêu thích đồng bộ và so sánh báo đúng giới hạn.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế C05">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú C05"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+          </section>
+          <section class="phase" id="phase-D" aria-labelledby="heading-D">
+            <div class="phase-heading">
+              <h2 id="heading-D">D. Chat, trả giá và giỏ hàng</h2>
+              <span class="phase-total">5 ca</span>
+            </div>
+            <details class="case" id="D01">
+              <summary class="case-summary">
+                <span class="case-id">D01</span
+                ><span class="case-title">Chat hai chiều</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Mua A mở chi tiết một sản phẩm và nhắn cho Shop B.</li>
+                  <li>Shop B mở <code>/chat</code>, trả lời.</li>
+                  <li>Thử gửi ảnh hoặc đính kèm sản phẩm nếu có nút.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      hai bên nhận tin đúng hội thoại, trạng thái đọc và lịch sử
+                      đúng sau tải lại.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế D01">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú D01"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="D02">
+              <summary class="case-summary">
+                <span class="case-id">D02</span
+                ><span class="case-title">Thương lượng</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Mua A gửi đề nghị hợp lệ cho sản phẩm bật trả giá.</li>
+                  <li>Shop B xem ở <code>/store/offers</code>, trả giá lại.</li>
+                  <li>Mua A xem <code>/offers</code> và chấp nhận.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      trạng thái, lượt phản hồi và giá mới khớp ở hai bên và
+                      trong chat.
+                    </li>
+                    <li>
+                      Khi đặt hàng từ đề nghị đã chấp nhận, checkout dùng giá đã
+                      chốt và từ chối áp voucher cùng lúc.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế D02">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú D02"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="D03">
+              <summary class="case-summary">
+                <span class="case-id">D03</span
+                ><span class="case-title">Ca từ chối</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Với sản phẩm mẫu khác, thử giá bằng giá niêm yết hoặc ngoài
+                    khoảng cho phép, thử gửi thêm khi đang có đề nghị hoạt động,
+                    rồi thử từ chối hoặc hủy theo lượt.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      UI/API từ chối dữ liệu sai và cập nhật kết quả ở cả hai
+                      bên.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế D03">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú D03"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="D04">
+              <summary class="case-summary">
+                <span class="case-id">D04</span
+                ><span class="case-title">Giỏ hàng</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Thêm một sản phẩm từ trang chi tiết, thử thêm lại cùng sản
+                    phẩm, mở <code>/cart</code>, chọn rồi bỏ chọn hoặc xóa.
+                  </li>
+                  <li>Nếu có Shop F, thêm sản phẩm khác shop cùng giỏ.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      hàng độc bản không bị cộng trùng, tổng tiền đúng với mục
+                      đã chọn, giỏ tải lại đúng và dòng đã xóa biến mất.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế D04">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú D04"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="D05">
+              <summary class="case-summary">
+                <span class="case-id">D05</span
+                ><span class="case-title">Voucher</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Tạo voucher shop ở <code>/store/vouchers</code> và voucher
+                    toàn sàn ở Admin <code>/vouchers</code>.
+                  </li>
+                  <li>
+                    Trên checkout thường, thử từng mã hợp lệ riêng, thêm một mã
+                    hết hạn hoặc không đủ điều kiện.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      giảm đúng số tiền theo điều kiện, mã sai có lý do và tổng
+                      tiền được tính lại.
+                    </li>
+                    <li>Thử sửa/ngừng voucher shop nếu UI có thao tác.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế D05">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú D05"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+          </section>
+          <section class="phase" id="phase-E" aria-labelledby="heading-E">
+            <div class="phase-heading">
+              <h2 id="heading-E">E. Đơn hàng, thanh toán, khiếu nại và ví</h2>
+              <span class="phase-total">9 ca</span>
+            </div>
+            <details class="case" id="E01">
+              <summary class="case-summary">
+                <span class="case-id">E01</span
+                ><span class="case-title">Đặt COD</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Mua A vào <code>/checkout</code>, kiểm tra địa chỉ, phí,
+                    tổng tiền rồi chọn COD.
+                  </li>
+                  <li>Ghi mã đơn.</li>
+                  <li>Shop B mở <code>/store/orders</code> và xác nhận.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>cả Buyer và Shop thấy cùng mã đơn.</li>
+                    <li>
+                      Đơn chuyển từ chờ xác nhận sang <code>CONFIRMED</code>.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế E01">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú E01"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="E02">
+              <summary class="case-summary">
+                <span class="case-id">E02</span
+                ><span class="case-title">Giao và thu COD</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Admin mở đúng mã ở <code>/orders</code>, bấm
+                    <strong>Bắt đầu giao</strong> → <code>SHIPPING</code>,
+                    <strong>Đánh dấu đã giao</strong> → <code>DELIVERED</code>,
+                    sau đó <strong>Xác nhận đã thu COD</strong> →
+                    <code>COMPLETED</code>.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>trước khi thu, thanh toán còn chờ.</li>
+                    <li>
+                      Sau khi thu, thanh toán thành công và có mốc thu tiền.
+                    </li>
+                    <li>
+                      Kiểm tra Mua A, Shop B và Admin thấy trạng thái khớp.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế E02">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú E02"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="E03">
+              <summary class="case-summary">
+                <span class="case-id">E03</span
+                ><span class="case-title">Nhiều đơn chung COD</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Checkout một lần với hai sản phẩm ở hai shop, cho cả hai đơn
+                    tới trạng thái đã giao, rồi Admin chỉ thu COD cho một đơn.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>đúng đơn được thu chuyển thành công.</li>
+                    <li>Đơn kia vẫn chờ.</li>
+                    <li>Thu nốt đơn còn lại rồi đối chiếu giao dịch chung.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế E03">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú E03"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="E04">
+              <summary class="case-summary">
+                <span class="case-id">E04</span
+                ><span class="case-title">Chuyển khoản</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Trên checkout mới, chọn chuyển khoản và kiểm tra QR, số
+                    tiền, mã giao dịch và trạng thái chờ.
+                  </li>
+                  <li>
+                    Nếu có môi trường thanh toán test, hoàn tất bằng giao dịch
+                    mẫu.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      trang chỉ báo thành công khi Backend xác nhận, giao dịch
+                      xuất hiện ở <code>/transactions</code>.
+                    </li>
+                    <li>
+                      Sau khi Backend xác nhận thanh toán, Admin bắt đầu giao
+                      rồi đánh dấu đã giao.
+                    </li>
+                    <li>
+                      Đơn chuyển khoản chuyển sang <code>COMPLETED</code>.
+                    </li>
+                    <li>
+                      Thiếu môi trường thanh toán test thì đánh BLOCKED cho phần
+                      xác nhận.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế E04">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú E04"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="E05">
+              <summary class="case-summary">
+                <span class="case-id">E05</span
+                ><span class="case-title">Hủy, hết hạn và giữ chỗ</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Với đơn riêng, hủy khi UI còn cho phép và kiểm tra sản phẩm
+                    có thể mua lại.
+                  </li>
+                  <li>
+                    Với một checkout riêng đang giữ chỗ, thử mua bằng Mua D.
+                  </li>
+                  <li>
+                    Nếu có fixture hết hạn hoặc đủ thời gian, kiểm tra sau hết
+                    hạn.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>tài khoản thứ hai không thể mua hàng đang giữ chỗ.</li>
+                    <li>
+                      Hủy/hết hạn giải phóng hàng theo trạng thái Backend.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế E05">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú E05"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="E06">
+              <summary class="case-summary">
+                <span class="case-id">E06</span
+                ><span class="case-title">Quyền và đánh giá</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Mua D thử mở trang chi tiết đơn mẫu của Mua A.</li>
+                  <li>
+                    Sau đó Mua A mở đúng đơn đã hoàn tất và đánh giá shop nếu có
+                    nút.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      D không xem được chi tiết, A gửi đánh giá và Shop B thấy ở
+                      <code>/store/reviews</code>.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế E06">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú E06"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="E07">
+              <summary class="case-summary">
+                <span class="case-id">E07</span
+                ><span class="case-title">Khiếu nại</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Mua A mở đơn hoàn tất còn trong hạn, gửi khiếu nại kèm lý do
+                    và ảnh mẫu.
+                  </li>
+                  <li>Xem ở <code>/disputes</code>.</li>
+                  <li>
+                    Admin mở đúng hồ sơ và xem bằng chứng, nhập ghi chú để đưa
+                    quyết định.
+                  </li>
+                  <li>Dùng hai đơn riêng cho duyệt và từ chối.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      trạng thái và ghi chú cập nhật cho các bên liên quan.
+                    </li>
+                    <li>
+                      Đối chiếu đơn và ví trong nhánh có hoàn tiền nếu dữ liệu
+                      test hỗ trợ.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế E07">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú E07"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="E08">
+              <summary class="case-summary">
+                <span class="case-id">E08</span
+                ><span class="case-title">Ví và rút tiền</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Ghi số dư của Shop B trước và sau khi hoàn tất một đơn mẫu ở
+                    E02 hoặc E04.
+                  </li>
+                  <li>
+                    Đối chiếu khoản được ghi nhận với lịch sử ví và ghi riêng
+                    nếu đơn đã hoàn tất mà số dư không đổi.
+                  </li>
+                  <li>Dùng tài khoản test có số dư để kiểm tra rút tiền.</li>
+                  <li>
+                    Vào <code>/wallet</code>, xem lịch sử, thử yêu cầu vượt số
+                    dư rồi tạo yêu cầu hợp lệ với thông tin ngân hàng mẫu.
+                  </li>
+                  <li>
+                    Dùng yêu cầu riêng để thử hủy phía User, duyệt/hoàn tất phía
+                    Admin, từ chối và đánh dấu thất bại nếu UI cho phép.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      trạng thái yêu cầu và số dư phản ánh số tiền giữ, chi hoặc
+                      hoàn tương ứng.
+                    </li>
+                    <li>
+                      Không thực hiện chuyển tiền thật khi chạy checklist.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế E08">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú E08"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="E09">
+              <summary class="case-summary">
+                <span class="case-id">E09</span
+                ><span class="case-title">Thông báo và thống kê</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Theo dõi sự kiện đơn, trả giá và khiếu nại trên
+                    <code>/notifications</code> nếu loại sự kiện đó được cấu
+                    hình gửi.
+                  </li>
+                  <li>
+                    Thử đánh dấu đã đọc, xóa và khôi phục nếu nút có trên UI.
+                  </li>
+                  <li>Vào <code>/store/revenue</code>, đổi khoảng ngày.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      thông báo gắn với đúng bản ghi, badge cập nhật và biểu đồ
+                      đổi theo khoảng đã chọn.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế E09">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú E09"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+          </section>
+          <section class="phase" id="phase-F" aria-labelledby="heading-F">
+            <div class="phase-heading">
+              <h2 id="heading-F">F. Thẩm định từ đăng ký đến nhận báo cáo</h2>
+              <span class="phase-total">7 ca</span>
+            </div>
+            <details class="case" id="F01">
+              <summary class="case-summary">
+                <span class="case-id">F01</span
+                ><span class="case-title">Đăng ký chuyên gia</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    C mở <code>/appraiser/profile</code>, nộp hồ sơ và chọn
+                    chuyên môn.
+                  </li>
+                  <li>
+                    Admin mở <code>/appraisers?status=PENDING</code>, bấm tên để
+                    kiểm tra nội dung rồi duyệt.
+                  </li>
+                  <li>C đăng nhập lại nếu cần cập nhật quyền.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      hồ sơ thành <code>ACTIVE</code>, C vào được workspace và
+                      hồ sơ đủ điều kiện xuất hiện trong danh bạ.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế F01">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú F01"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="F02">
+              <summary class="case-summary">
+                <span class="case-id">F02</span
+                ><span class="case-title">Tạo yêu cầu</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Shop B dùng sản phẩm riêng để tạo yêu cầu thẩm định.</li>
+                  <li>Mở <code>/appraisals</code> để kiểm tra hồ sơ.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>hồ sơ hiển thị đúng sản phẩm, mô tả và trạng thái.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế F02">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú F02"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="F03">
+              <summary class="case-summary">
+                <span class="case-id">F03</span
+                ><span class="case-title">Ứng tuyển hoặc mời chuyên gia</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Ca 1, C xem yêu cầu phù hợp ở workspace, ứng tuyển và Shop B
+                    chọn C.
+                  </li>
+                  <li>
+                    Ca 2, Shop B mời C từ danh bạ hoặc chi tiết yêu cầu, C vào
+                    cơ hội/lời mời để phản hồi.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      hai bên thấy cùng phân công sau khi chấp nhận theo luồng
+                      UI.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế F03">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú F03"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="F04">
+              <summary class="case-summary">
+                <span class="case-id">F04</span
+                ><span class="case-title">Báo cáo</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    C mở phân công, nhận việc nếu được yêu cầu, nhập mức định
+                    giá, nhận xét và bằng chứng mẫu rồi gửi.
+                  </li>
+                  <li>
+                    Shop B xem báo cáo, yêu cầu sửa trên một ca mẫu, C gửi bản
+                    mới rồi Shop B chấp nhận và thử đánh giá.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>các lần gửi và quyết định có lịch sử.</li>
+                    <li>
+                      Thông tin báo cáo và lượt đánh giá đồng bộ giữa hai vai
+                      trò.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế F04">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú F04"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="F05">
+              <summary class="case-summary">
+                <span class="case-id">F05</span
+                ><span class="case-title">Ca từ chối và đình chỉ</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Admin từ chối một hồ sơ chờ khác có lý do.</li>
+                  <li>
+                    Với hồ sơ <code>ACTIVE</code>, đình chỉ có lý do, thử để
+                    trống hoặc đặt thời điểm tương lai tùy ca, kiểm tra từ phía
+                    C rồi Admin khôi phục.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>hồ sơ, lý do và trạng thái hiển thị đúng.</li>
+                    <li>Khôi phục là thao tác Admin.</li>
+                    <li>Thời điểm đình chỉ được lưu để theo dõi.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế F05">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú F05"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="F06">
+              <summary class="case-summary">
+                <span class="case-id">F06</span
+                ><span class="case-title">Ranh giới chuyên gia</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Mở workspace bằng User thường.</li>
+                  <li>
+                    Nếu có fixture chuyên gia đồng thời là chủ/nhân viên shop và
+                    có sản phẩm của shop đó, thử luồng ứng tuyển qua giao diện.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi theo nghiệp vụ</h3>
+                  <ul>
+                    <li>
+                      User thường không vào được workspace dành cho chuyên gia
+                      đã duyệt.
+                    </li>
+                    <li>
+                      Không tự thẩm định hàng của mình hoặc shop có liên quan.
+                    </li>
+                    <li>
+                      Ghi FAIL nếu môi trường cho qua ngoài quy tắc đã chốt.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế F06">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú F06"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="F07">
+              <summary class="case-summary">
+                <span class="case-id">F07</span
+                ><span class="case-title">Thu nhập chuyên gia</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Nếu có dữ liệu hoa hồng mẫu, vào
+                    <code>/appraiser/commissions</code>, mở chi tiết một dòng và
+                    đối chiếu với phân công.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>đúng hồ sơ, trạng thái và giá trị Backend trả về.</li>
+                    <li>
+                      Nếu chưa có dữ liệu, kiểm tra trạng thái rỗng và ghi phần
+                      đối soát là BLOCKED.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế F07">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú F07"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+          </section>
+          <section class="phase" id="phase-G" aria-labelledby="heading-G">
+            <div class="phase-heading">
+              <h2 id="heading-G">G. Rà hết menu Admin</h2>
+              <span class="phase-total">9 ca</span>
+            </div>
+            <details class="case" id="G01">
+              <summary class="case-summary">
+                <span class="case-id">G01</span
+                ><span class="case-title">Dashboard</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Kiểm tra thẻ hàng chờ có số đúng, bấm từng thẻ để mở bộ lọc
+                    tương ứng.
+                  </li>
+                  <li>
+                    Đổi khoảng ngày của thống kê, thử khoảng không có dữ liệu và
+                    khoảng không hợp lệ.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>số và biểu đồ đổi theo bộ lọc.</li>
+                    <li>Dữ liệu bằng 0 được phân biệt với lỗi tải.</li>
+                    <li>
+                      Đối chiếu doanh thu, ký quỹ và số liệu rút tiền với dữ
+                      liệu mẫu.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế G01">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú G01"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="G02">
+              <summary class="case-summary">
+                <span class="case-id">G02</span
+                ><span class="case-title">Người dùng</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Tìm tài khoản mẫu ở <code>/users</code>, lọc trạng thái/vai
+                    trò, mở chi tiết, khóa có lý do rồi mở khóa.
+                  </li>
+                  <li>Thử đăng nhập User trong lúc bị khóa và sau mở khóa.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      bị khóa thì không đăng nhập được, sau mở khóa thì đăng
+                      nhập được và lịch sử ghi đúng.
+                    </li>
+                    <li>Tài khoản chờ OTP tuân theo luồng xác minh email.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế G02">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú G02"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="G03">
+              <summary class="case-summary">
+                <span class="case-id">G03</span
+                ><span class="case-title">Gian hàng</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Tìm Shop B, lọc trạng thái, mở chi tiết và thử chặn/mở chặn
+                    sau khi đã hoàn tất các ca mua bán.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      danh sách, chi tiết và các thao tác phía shop phản ánh
+                      đúng trạng thái Backend.
+                    </li>
+                    <li>Quay lại giữ bộ lọc.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế G03">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú G03"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="G04">
+              <summary class="case-summary">
+                <span class="case-id">G04</span
+                ><span class="case-title">Kiểm duyệt sản phẩm</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Tìm sản phẩm mẫu đang <code>ACTIVE</code> chưa giữ chỗ, gỡ
+                    có lý do rồi khôi phục từ chi tiết.
+                  </li>
+                  <li>Thử riêng với bài đã bán, đã ẩn hoặc đang giữ chỗ.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      bài hợp lệ được gỡ/khôi phục và chợ công khai cập nhật
+                      đúng.
+                    </li>
+                    <li>Ca không hợp lệ bị chặn theo nghiệp vụ.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế G04">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú G04"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="G05">
+              <summary class="case-summary">
+                <span class="case-id">G05</span
+                ><span class="case-title">Danh mục</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Tạo danh mục cha/con mẫu, sửa tên hoặc mô tả rồi xóa danh
+                    mục con chưa được sử dụng.
+                  </li>
+                  <li>
+                    Thử xóa danh mục đang được sử dụng nếu có dữ liệu test phù
+                    hợp.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      cây danh mục cập nhật và lỗi nghiệp vụ được báo rõ, dữ
+                      liệu liên quan không mất.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế G05">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú G05"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="G06">
+              <summary class="case-summary">
+                <span class="case-id">G06</span
+                ><span class="case-title">Giá tham chiếu</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Tạo mẫu giá, lọc theo từ khóa/danh mục, mở chi tiết, sửa giá
+                    rồi xóa mẫu.
+                  </li>
+                  <li>
+                    Thử giá không hợp lệ, hãng/mẫu trùng hoặc mở lại URL bản ghi
+                    đã xóa.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>thao tác hợp lệ thành công.</li>
+                    <li>
+                      Danh mục/hãng/mẫu ở form sửa theo chế độ chỉ đọc hiện tại.
+                    </li>
+                    <li>
+                      Ghi lỗi riêng nếu ca trùng hoặc thiếu bản ghi trả lỗi
+                      chung <code>500</code>.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế G06">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú G06"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="G07">
+              <summary class="case-summary">
+                <span class="case-id">G07</span
+                ><span class="case-title">Đơn, khiếu nại và rút tiền</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Kiểm tra lại các thao tác tại E02, E07, E08.</li>
+                  <li>Trên ba danh sách, thử đổi bộ lọc rồi xuất CSV.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      CSV khớp danh sách được lọc, mở được tiếng Việt, cột tiền
+                      và thời gian hợp lý.
+                    </li>
+                    <li>
+                      Với đơn hàng nhiều trang, kiểm tra file gồm cả trang sau
+                      trong giới hạn xuất hiện hành.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế G07">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú G07"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="G08">
+              <summary class="case-summary">
+                <span class="case-id">G08</span
+                ><span class="case-title">Voucher toàn sàn</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Kiểm tra tạo voucher, cửa sổ nhập, điều kiện mã, phần
+                    trăm/số tiền giảm, ngày hết hạn và quota; dùng mã ở D05.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      danh sách hiện đúng trạng thái và mã hoạt động ở checkout
+                      hợp lệ.
+                    </li>
+                    <li>
+                      Sửa/ngừng voucher toàn sàn hiện chưa có thao tác Admin.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế G08">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú G08"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="G09">
+              <summary class="case-summary">
+                <span class="case-id">G09</span
+                ><span class="case-title">Hồ sơ chuyên gia</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Kiểm tra lại F01 và F05, thêm tìm hồ sơ bằng bộ lọc trạng
+                    thái và mở chi tiết từ trang 2 nếu có dữ liệu.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      quay về giữ trang/bộ lọc và hồ sơ vừa đổi trạng thái xuất
+                      hiện ở tab tương ứng.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế G09">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú G09"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+          </section>
+          <section class="phase" id="phase-H" aria-labelledby="heading-H">
+            <div class="phase-heading">
+              <h2 id="heading-H">H. Rà chung và ghi lỗi</h2>
+              <span class="phase-total">3 ca</span>
+            </div>
+            <details class="case" id="H01">
+              <summary class="case-summary">
+                <span class="case-id">H01</span
+                ><span class="case-title">URL và trạng thái lỗi</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Trên danh sách, đổi bộ lọc rồi tải lại, bấm Back, thử trang
+                    trống và một bộ lọc không hợp lệ.
+                  </li>
+                  <li>
+                    Khi có lỗi mạng trên môi trường test, kiểm tra nút thử lại.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      URL và UI nhất quán, tải/rỗng/lỗi có thông báo riêng.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế H01">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú H01"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="H02">
+              <summary class="case-summary">
+                <span class="case-id">H02</span
+                ><span class="case-title">Màn hình nhỏ và ngôn ngữ</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>
+                    Dùng Chrome ở chiều rộng khoảng 390 px và trên desktop.
+                  </li>
+                  <li>
+                    Thử menu, hộp thoại, form, bảng và đổi VI/EN ở các màn hình
+                    chính.
+                  </li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      nội dung đọc được, nút thao tác bấm được, nhãn đổi đúng.
+                    </li>
+                    <li>Bảng rộng có thể cuộn trong vùng bảng.</li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế H02">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú H02"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="case" id="H03">
+              <summary class="case-summary">
+                <span class="case-id">H03</span
+                ><span class="case-title">Tổng kết</span
+                ><span class="status">Chưa chạy</span>
+              </summary>
+              <div class="case-body">
+                <h3>Bước thử</h3>
+                <ol class="steps">
+                  <li>Đếm PASS / FAIL / BLOCKED / CHƯA CHẠY.</li>
+                  <li>Rà lại các ca FAIL có thể tái hiện.</li>
+                  <li>
+                    Ưu tiên lỗi không đăng nhập được, sai quyền, sai tiền hoặc
+                    sai trạng thái đơn trước lỗi hiển thị.
+                  </li>
+                  <li>Dọn bản ghi mẫu khi đã ghi đủ bằng chứng.</li>
+                </ol>
+                <div class="outcome">
+                  <h3>Kết quả mong đợi</h3>
+                  <ul>
+                    <li>
+                      Có kết quả tổng hợp, danh sách lỗi cần xử lý và bằng chứng
+                      cho các lỗi có thể tái hiện.
+                    </li>
+                  </ul>
+                </div>
+                <div class="results" hidden>
+                  <label class="field"
+                    >Kết quả thực tế
+                    <select aria-label="Kết quả thực tế H03">
+                      <option value="pending">Chưa chạy</option>
+                      <option value="pass">PASS</option>
+                      <option value="fail">FAIL</option>
+                      <option value="blocked">BLOCKED</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    >Ghi chú
+                    <textarea
+                      aria-label="Ghi chú H03"
+                      rows="2"
+                      placeholder="Bước lỗi, mã đơn hoặc mã lỗi"
+                    ></textarea>
+                  </label>
+                </div>
+              </div>
+            </details>
+          </section>
+          <p id="empty" class="empty" hidden>
+            Không có ca khớp với bộ lọc hiện tại.
+          </p>
+          <details class="report">
+            <summary>Mẫu ghi lỗi và bằng chứng</summary>
+            <pre>
+Mã ca: E02
+Kết quả: FAIL
+Vai trò và trang: Admin /orders/&lt;id&gt;
+Dữ liệu mẫu: mã đơn …
+Bước gây lỗi: Bấm Xác nhận đã thu COD sau khi đánh dấu đã giao
+Mong đợi: Đơn COMPLETED, thanh toán thành công
+Thực tế: …
+Tần suất: …/… lần
+Bằng chứng: ảnh hoặc video, giờ xảy ra, HTTP status và mã lỗi nếu có</pre>
+            <p>
+              Mở <strong>F12 → Network → Fetch/XHR</strong> để xem HTTP status
+              và mã lỗi. Che OTP, mật khẩu, token, cookie và thông tin ngân hàng
+              khi gửi bằng chứng.
+            </p>
+          </details>
+        </main>
+      </div>
+    </div>
+    <script>
+      const labels = {
+        pending: "Chưa chạy",
+        pass: "PASS",
+        fail: "FAIL",
+        blocked: "BLOCKED",
+      };
+      const storageKey = "moldy-market-manual-qa-2026-12-04";
+      const storageNote = document.querySelector("#storage-note");
+      let records = {};
+
+      try {
+        records = JSON.parse(localStorage.getItem(storageKey) || "{}") || {};
+      } catch {
+        storageNote.textContent =
+          "Trình duyệt không đọc được kết quả đã lưu. Dùng nút Tải kết quả để lưu phiên này.";
+      }
+
+      function storeResults() {
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(records));
+        } catch {
+          storageNote.textContent =
+            "Trình duyệt không lưu được. Tải kết quả trước khi đóng trang.";
+        }
+      }
+
+      function normalize(text) {
+        return text
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/\p{M}/gu, "")
+          .replace(/đ/g, "d");
+      }
+
+      const search = document.querySelector("#search");
+      const statusFilter = document.querySelector("#status-filter");
+      const feedback = document.querySelector("#filter-feedback");
+      const phases = [...document.querySelectorAll(".phase")];
+      const cases = [...document.querySelectorAll(".case")].map((element) => ({
+        element,
+        id: element.id,
+        title: element.querySelector(".case-title").textContent.trim(),
+        badge: element.querySelector(".status"),
+        status: element.querySelector("select"),
+        note: element.querySelector("textarea"),
+        keywords: normalize(element.textContent.split("Kết quả thực tế")[0]),
+      }));
+
+      function updateBadges() {
+        const counts = { pass: 0, fail: 0, blocked: 0, pending: 0 };
+        for (const qaCase of cases) {
+          const status = qaCase.status.value;
+          counts[status] += 1;
+          qaCase.badge.dataset.status = status;
+          qaCase.badge.textContent = labels[status];
+        }
+        const finished = cases.length - counts.pending;
+        document.querySelector("#progress").value = finished;
+        document.querySelector("#progress-count").textContent =
+          finished + " / " + cases.length;
+        for (const status of ["pass", "fail", "blocked"]) {
+          document.querySelector("#" + status + "-count").textContent =
+            counts[status];
+        }
+      }
+
+      function filterCases() {
+        const query = normalize(search.value.trim());
+        const status = statusFilter.value;
+        let visible = 0;
+        for (const qaCase of cases) {
+          const matches =
+            qaCase.keywords.includes(query) &&
+            (status === "all" || qaCase.status.value === status);
+          qaCase.element.hidden = !matches;
+          visible += Number(matches);
+        }
+        for (const phase of phases) {
+          const count = phase.querySelectorAll(".case:not([hidden])").length;
+          const link = document.querySelector('a[href="#' + phase.id + '"]');
+          phase.hidden = count === 0;
+          link.hidden = count === 0;
+          link.querySelector(".phase-count").textContent = count;
+        }
+        feedback.hidden = !query && status === "all";
+        feedback.textContent =
+          "Hiển thị " + visible + " / " + cases.length + " ca";
+        document.querySelector("#empty").hidden = visible !== 0;
+      }
+
+      for (const qaCase of cases) {
+        const saved = records[qaCase.id] || {};
+        if (Object.hasOwn(labels, saved.status))
+          qaCase.status.value = saved.status;
+        if (typeof saved.note === "string") qaCase.note.value = saved.note;
+        const saveCase = () => {
+          records[qaCase.id] = {
+            status: qaCase.status.value,
+            note: qaCase.note.value,
+          };
+          storeResults();
+        };
+        qaCase.status.addEventListener("change", () => {
+          saveCase();
+          updateBadges();
+          filterCases();
+          if (qaCase.element.hidden) statusFilter.focus();
+        });
+        qaCase.note.addEventListener("input", saveCase);
+        qaCase.element.querySelector(".results").hidden = false;
+      }
+
+      search.addEventListener("input", filterCases);
+      statusFilter.addEventListener("change", filterCases);
+      document.querySelector("#download").addEventListener("click", () => {
+        const lines = ["# Kết quả kiểm thử Moldy Market", ""];
+        for (const qaCase of cases) {
+          lines.push(
+            "- " +
+              qaCase.id +
+              " · " +
+              qaCase.title +
+              " — " +
+              labels[qaCase.status.value],
+          );
+          for (const line of qaCase.note.value.trim().split(/\r?\n/)) {
+            if (line) lines.push("  " + line);
+          }
+        }
+        const url = URL.createObjectURL(
+          new Blob([lines.join("\n") + "\n"], {
+            type: "text/markdown;charset=utf-8",
+          }),
+        );
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "moldy-market-ket-qua-kiem-thu.md";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+
+      updateBadges();
+      filterCases();
+      document.querySelector("#filter-tools").hidden = false;
+
+      let printState = [];
+      window.addEventListener("beforeprint", () => {
+        printState = [...phases, ...cases.map(({ element }) => element)].map(
+          (element) => ({
+            element,
+            hidden: element.hidden,
+            open: element.open,
+          }),
+        );
+        for (const { element } of printState) {
+          element.hidden = false;
+          if (element.tagName === "DETAILS") element.open = true;
+        }
+      });
+      window.addEventListener("afterprint", () => {
+        for (const { element, hidden, open } of printState) {
+          element.hidden = hidden;
+          if (element.tagName === "DETAILS") element.open = open;
+        }
+      });
+    </script>
+  </body>
+</html>

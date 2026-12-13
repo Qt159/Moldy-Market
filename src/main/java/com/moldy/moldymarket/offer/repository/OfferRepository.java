@@ -25,6 +25,9 @@ public interface OfferRepository extends JpaRepository<Offer, UUID> {
     @Query("select o from Offer o where o.id = :id")
     Optional<Offer> findByIdForUpdate(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<Offer> findAllByCheckoutGroupIdAndProductIdIn(UUID checkoutGroupId, Collection<UUID> productIds);
+
     List<Offer> findAllByStatusAndExpiresAtLessThan(
             OfferStatus status,
             Instant now

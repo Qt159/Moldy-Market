@@ -10,6 +10,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+
+import static com.moldy.moldymarket.config.PaginationConfig.validateSort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -44,7 +46,7 @@ public class AppraiserApplicationController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PageableDefault(size = 20, sort = "createdAt") Pageable pageable) {
         return ApiResponse.success(
-                applicationService.getByRequest(requestId, userDetails.getUserId(), pageable));
+                applicationService.getByRequest(requestId, userDetails.getUserId(), validateSort(pageable, "id", "createdAt")));
     }
 
     
@@ -55,7 +57,7 @@ public class AppraiserApplicationController {
             @PageableDefault(size = 20, sort = "createdAt") Pageable pageable) {
         return ApiResponse.success(
                 applicationService.getMyApplications(
-                                    userDetails.getUserId(), pageable));
+                                    userDetails.getUserId(), validateSort(pageable, "id", "createdAt")));
     }
 
     

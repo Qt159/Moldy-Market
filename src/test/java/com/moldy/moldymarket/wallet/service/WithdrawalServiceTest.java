@@ -78,6 +78,47 @@ class WithdrawalServiceTest {
     }
 
     @Test
+    void insufficientFundsDoNotMoveBalanceOrRecordAWithdrawal() {
+        when(currentUser.findCurrentUser()).thenReturn(user);
+        when(walletRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(wallet));
+        var request = new WithdrawalRequest(
+                userId, BigDecimal.valueOf(500001), "VCB", "0123456789", "TEST ACCOUNT", "idem-funds"
+        );
+
+        assertThatThrownBy(() -> withdrawalService.requestWithdrawal(request))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INSUFFICIENT_BALANCE);
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("500000");
+        assertThat(wallet.getPendingWithdrawBalance()).isEqualByComparingTo("0");
+        verify(withdrawalRepository, never()).save(any());
+        verifyNoInteractions(walletTransactionRepository, payoutService, events);
+    }
+
+    @Test
+    void retryingAnExistingWithdrawalDoesNotHoldTheBalanceTwice() {
+        var existing = new Withdrawal();
+        existing.setId(99L);
+        existing.setWalletId(wallet.getId());
+        existing.setAmount(BigDecimal.valueOf(100000));
+        existing.setStatus(WithdrawalStatus.REQUESTED);
+        when(currentUser.findCurrentUser()).thenReturn(user);
+        when(walletRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(wallet));
+        when(withdrawalRepository.findByWalletIdAndIdempotencyKey(wallet.getId(), "idem-retry")).thenReturn(Optional.of(existing));
+        var response = mock(WithdrawalResponse.class);
+        when(withdrawalMapper.toWithdrawalResponse(existing)).thenReturn(response);
+        var request = new WithdrawalRequest(
+                userId, existing.getAmount(), "VCB", "0123456789", "TEST ACCOUNT", "idem-retry"
+        );
+
+        assertThat(withdrawalService.requestWithdrawal(request)).isSameAs(response);
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("500000");
+        assertThat(wallet.getPendingWithdrawBalance()).isEqualByComparingTo("0");
+        verify(walletRepository).findByUserIdForUpdate(userId);
+        verify(withdrawalRepository, never()).save(any());
+        verifyNoInteractions(walletTransactionRepository, payoutService, events);
+    }
+
+    @Test
     void ownerCanCancelRequestedWithdrawalAndRestoreAvailableBalance() {
         wallet.setAvailableBalance(BigDecimal.valueOf(300000));
         wallet.setPendingWithdrawBalance(BigDecimal.valueOf(200000));
@@ -89,7 +130,7 @@ class WithdrawalServiceTest {
 
         when(currentUser.findCurrentUser()).thenReturn(user);
         when(walletRepository.findByUserId(userId)).thenReturn(Optional.of(wallet));
-        when(withdrawalRepository.findById(99L)).thenReturn(Optional.of(withdrawal));
+        when(withdrawalRepository.findByIdForUpdate(99L)).thenReturn(Optional.of(withdrawal));
         when(walletRepository.findByIdForUpdate(wallet.getId())).thenReturn(Optional.of(wallet));
         when(withdrawalRepository.save(withdrawal)).thenReturn(withdrawal);
         when(withdrawalMapper.toWithdrawalResponse(withdrawal)).thenReturn(mock(WithdrawalResponse.class));
@@ -111,7 +152,7 @@ class WithdrawalServiceTest {
 
         when(currentUser.findCurrentUser()).thenReturn(user);
         when(walletRepository.findByUserId(userId)).thenReturn(Optional.of(wallet));
-        when(withdrawalRepository.findById(100L)).thenReturn(Optional.of(otherWithdrawal));
+        when(withdrawalRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(otherWithdrawal));
 
         assertThatThrownBy(() -> withdrawalService.cancelMyWithdrawal(100L))
                 .isInstanceOf(AppException.class)

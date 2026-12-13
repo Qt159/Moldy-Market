@@ -184,6 +184,9 @@ public class CheckoutGroupService {
 
         //calculate checkout total from orders
         BigDecimal checkoutTotal = orders.stream().map(Order::getTotalAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (checkoutTotal.signum() == 0 && request.method() == PaymentMethod.ONLINE_BANKING) {
+            throw new AppException(ErrorCode.INVALID_ORDER_AMOUNT);
+        }
 
         checkoutGroup.setTotalAmount(checkoutTotal);
         checkoutGroup.setDiscountAmount(appliedDiscount);
@@ -262,6 +265,8 @@ public class CheckoutGroupService {
         distributeDiscount(eligibleOrders, discount, isPlatform);
         boolean reserveForOnline = request.method() == PaymentMethod.ONLINE_BANKING;
         voucherService.consumeVoucher(voucher, reserveForOnline);
+        checkoutGroupRepository.flush();
+        voucherService.reserveRedemption(voucher.getId(), checkoutGroup.getBuyerId(), checkoutGroup.getId());
         checkoutGroup.setVoucherId(voucher.getId());
         checkoutGroup.setVoucherCode(voucher.getCode());
         checkoutGroup.setPlatformDiscount(isPlatform ? discount : BigDecimal.ZERO);

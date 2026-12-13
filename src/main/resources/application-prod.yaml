@@ -27,6 +27,18 @@ spring:
       host: ${SPRING_DATA_REDIS_HOST}
       port: ${SPRING_DATA_REDIS_PORT:6379}
       password: ${SPRING_DATA_REDIS_PASSWORD}
+      ssl:
+        enabled: ${SPRING_DATA_REDIS_SSL_ENABLED:true}
+
+server:
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: '${TRUSTED_REVERSE_PROXY_REGEX:127\.0\.0\.1|::1}'
+
+storage:
+  cleanup:
+    enabled: ${STORAGE_CLEANUP_ENABLED:true}
 
 app:
   cors:
@@ -68,6 +80,7 @@ sePay:
     name: ${SEPAY_BANK_NAME}
   webhook:
     secret-key: ${SEPAY_WEBHOOK_SECRET_KEY}
+    api-key: ${SEPAY_WEBHOOK_API_KEY:}
 
 notifications:
   outbox:

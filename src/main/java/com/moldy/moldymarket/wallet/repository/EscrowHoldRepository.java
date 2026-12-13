@@ -15,6 +15,8 @@ import java.util.Optional;
 public interface EscrowHoldRepository extends JpaRepository<EscrowHold, Long> {
     Optional<EscrowHold> findByOrderId(String orderId);
 
+    boolean existsByOrderIdIgnoreCase(String orderId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from EscrowHold e where e.orderId = :orderId")
     Optional<EscrowHold> findByOrderIdForUpdate(@Param("orderId") String orderId);

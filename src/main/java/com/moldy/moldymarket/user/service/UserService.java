@@ -115,7 +115,9 @@ public class UserService {
     // Change password
     @Transactional
     public void changePassword(Authentication authentication, ChangePasswordRequest request) {
-        User user = extractUser(authentication);
+        UUID userId = ((CustomUserDetails) authentication.getPrincipal()).getUserId();
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
 
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
             throw new AppException(ErrorCode.INVALID_CREDENTIALS);
@@ -127,7 +129,6 @@ public class UserService {
 
         user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
         userRepository.save(user);
-
         refreshTokenService.revokeAllForUser(user);
     }
 

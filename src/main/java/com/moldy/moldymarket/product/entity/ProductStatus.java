@@ -5,5 +5,6 @@ public enum ProductStatus {
     HIDDEN,
     SOLD,
     DELETED,
-    REMOVED
+    REMOVED,
+    PENDING_APPRAISAL
 }

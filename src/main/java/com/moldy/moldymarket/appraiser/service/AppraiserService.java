@@ -1,8 +1,11 @@
 package com.moldy.moldymarket.appraiser.service;
+import com.moldy.moldymarket.adminaudit.AdminAuditEntry.Action;
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
 import com.moldy.moldymarket.appraiser.dto.request.RegisterAppraiserRequest;
 import com.moldy.moldymarket.appraiser.dto.request.UpdateAppraiserProfileRequest;
 import com.moldy.moldymarket.appraiser.dto.request.RejectAppraiserRequest;
 import com.moldy.moldymarket.appraiser.dto.request.SuspendAppraiserRequest;
+import com.moldy.moldymarket.appraiser.dto.response.AdminAppraiserDetailResponse;
 import com.moldy.moldymarket.appraiser.dto.response.AppraiserProfileResponse;
 import com.moldy.moldymarket.appraiser.dto.response.AppraiserPublicProfileResponse;
 import com.moldy.moldymarket.appraiser.dto.response.AppraiserRegistrationResponse;
@@ -22,7 +25,12 @@ import com.moldy.moldymarket.common.storage.entity.StoredFile;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.enums.FileStatus;
 import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
+import com.moldy.moldymarket.role.entity.Role;
+import com.moldy.moldymarket.role.repository.RoleRepository;
+import com.moldy.moldymarket.security.RoleConstants;
 import com.moldy.moldymarket.user.entity.User;
+import com.moldy.moldymarket.userrole.entity.UserRole;
+import com.moldy.moldymarket.userrole.repository.UserRoleRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -48,6 +56,9 @@ public class AppraiserService {
     private final AppraiserHelper appraiserHelper;
     private final AppraiserMapper appraiserMapper;
     private final StoredFileRepository storedFileRepository;
+    private final RoleRepository roleRepository;
+    private final UserRoleRepository userRoleRepository;
+    private final AdminAuditService audit;
     public AppraiserRegistrationResponse register(
             UUID userId, RegisterAppraiserRequest request) {
         log.info("Registering new appraiser for user: {}", userId);
@@ -179,6 +190,16 @@ public class AppraiserService {
         return appraisers.map(this::buildAdminProfileResponse);
     }
     @Transactional(readOnly = true)
+    public AdminAppraiserDetailResponse getAdminAppraiserDetail(UUID appraiserId) {
+        Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        return new AdminAppraiserDetailResponse(
+                buildAdminProfileResponse(appraiser),
+                appraiser.getRejectionReason(),
+                appraiser.getSuspensionReason(),
+                appraiser.getSuspensionUntil());
+    }
+
+    @Transactional(readOnly = true)
     public AppraiserStatusResponse getStatus(UUID appraiserId) {
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
@@ -186,6 +207,7 @@ public class AppraiserService {
     public AppraiserStatusResponse approveAppraiser(UUID appraiserId) {
         log.info("Approving appraiser: {}", appraiserId);
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        AppraiserStatus previousStatus = appraiser.getStatus();
         try {
             appraiser.approve();
         } catch (IllegalStateException e) {
@@ -193,6 +215,8 @@ public class AppraiserService {
                     ErrorCode.APPRAISER_STATUS_INVALID_FOR_UPDATE, e.getMessage());
         }
         appraiser = appraiserRepository.save(appraiser);
+        ensureAppraiserRoleGranted(appraiser.getUserId());
+        audit.record(Action.APPRAISER_APPROVE, appraiserId, previousStatus, appraiser.getStatus());
         log.info("Appraiser approved: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }
@@ -200,6 +224,7 @@ public class AppraiserService {
             UUID appraiserId, RejectAppraiserRequest request) {
         log.info("Rejecting appraiser: {}", appraiserId);
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        AppraiserStatus previousStatus = appraiser.getStatus();
         try {
             appraiser.reject(request.getRejectionReason());
         } catch (IllegalStateException e) {
@@ -209,6 +234,7 @@ public class AppraiserService {
             throw new AppException(
                     ErrorCode.INVALID_REQUEST, e.getMessage());}
         appraiser = appraiserRepository.save(appraiser);
+        audit.record(Action.APPRAISER_REJECT, appraiserId, previousStatus, appraiser.getStatus());
         log.info("Appraiser rejected: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }
@@ -216,6 +242,7 @@ public class AppraiserService {
             UUID appraiserId, SuspendAppraiserRequest request) {
         log.info("Suspending appraiser: {}", appraiserId);
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        AppraiserStatus previousStatus = appraiser.getStatus();
         try {
             appraiser.suspend(request.getReason(), request.getSuspensionUntil());
         } catch (IllegalStateException e) {
@@ -225,12 +252,14 @@ public class AppraiserService {
             throw new AppException(ErrorCode.INVALID_REQUEST, e.getMessage());
         }
         appraiser = appraiserRepository.save(appraiser);
+        audit.record(Action.APPRAISER_SUSPEND, appraiserId, previousStatus, appraiser.getStatus());
         log.info("Appraiser suspended: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }
     public AppraiserStatusResponse resumeAppraiser(UUID appraiserId) {
         log.info("Resuming appraiser: {}", appraiserId);
         Appraiser appraiser = appraiserHelper.getAppraiser(appraiserId);
+        AppraiserStatus previousStatus = appraiser.getStatus();
         try {
             appraiser.resume();
         } catch (IllegalStateException e) {
@@ -238,6 +267,8 @@ public class AppraiserService {
                     ErrorCode.APPRAISER_STATUS_INVALID_FOR_UPDATE,e.getMessage());
         }
         appraiser = appraiserRepository.save(appraiser);
+        ensureAppraiserRoleGranted(appraiser.getUserId());
+        audit.record(Action.APPRAISER_RESUME, appraiserId, previousStatus, appraiser.getStatus());
         log.info("Appraiser resumed: {}", appraiserId);
         return appraiserMapper.toStatusResponse(appraiser);
     }
@@ -264,8 +295,20 @@ public class AppraiserService {
                     ErrorCode.APPRAISER_STATUS_INVALID_FOR_UPDATE, e.getMessage());
         }
         appraiser = appraiserRepository.save(appraiser);
+        ensureAppraiserRoleGranted(appraiser.getUserId());
         log.info("Appraiser reactivated: {}", userId);
         return appraiserMapper.toStatusResponse(appraiser);
+    }
+
+    private void ensureAppraiserRoleGranted(UUID userId) {
+        if (userRoleRepository.existsByUserIdAndRole_Name(userId, RoleConstants.APPRAISER)) {
+            return;
+        }
+        User user = appraiserHelper.getUser(userId);
+        Role appraiserRole = roleRepository.findByName(RoleConstants.APPRAISER)
+                .orElseThrow(() -> new IllegalStateException("APPRAISER role not found after seeding"));
+        userRoleRepository.save(new UserRole(user, appraiserRole, null));
+        log.info("Granted APPRAISER role to user: {}", userId);
     }
     private AppraiserProfileResponse buildProfileResponse(
             Appraiser appraiser, User user) {

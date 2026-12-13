@@ -37,4 +37,6 @@ public interface ProductRepository extends JpaRepository<Product, UUID>, JpaSpec
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Product p where p.id = :productId")
     Optional<Product> findByIdForUpdate(@Param("productId") UUID productId);
+
+    Page<Product> findByStatusIn(Collection<ProductStatus> statuses, Pageable pageable);
 }

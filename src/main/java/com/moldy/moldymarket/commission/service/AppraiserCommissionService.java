@@ -9,6 +9,8 @@ import com.moldy.moldymarket.commission.dto.response.AppraiserCommissionResponse
 import com.moldy.moldymarket.commission.entity.AppraiserCommission;
 import com.moldy.moldymarket.commission.mapper.AppraiserCommissionMapper;
 import com.moldy.moldymarket.commission.repository.AppraiserCommissionRepository;
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +30,8 @@ public class AppraiserCommissionService {
 
     //appraisal assignment đã completed mới tạo
     public AppraiserCommissionResponse createCommission(UUID assignmentId) {
+        AppraisalAssignment assignment = assignmentRepository.findByIdForUpdate(assignmentId)
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND));
 
         var existingCommission =
             commissionRepository.findByAssignmentId(assignmentId);
@@ -36,20 +40,12 @@ public class AppraiserCommissionService {
             return commissionMapper.toResponse(existingCommission.get());
         }
 
-        AppraisalAssignment assignment = assignmentRepository
-            .findById(assignmentId)
-            .orElseThrow(() -> new IllegalArgumentException(
-                "Appraisal assignment not found"));
-
         if (assignment.getStatus() != AppraisalAssignmentStatus.COMPLETED) {
-            throw new IllegalStateException(
+            throw new AppException(ErrorCode.INVALID_REQUEST,
                 "Commission can only be created for completed assignments");
         }
 
-        Appraiser appraiser = appraiserRepository
-            .findById(assignment.getAppraiserId())
-            .orElseThrow(() -> new IllegalArgumentException(
-                "Appraiser not found"));
+        Appraiser appraiser = findProfile(assignment.getAppraiserId());
 
         AppraiserCommission commission = new AppraiserCommission(
             assignment.getId(),
@@ -65,9 +61,9 @@ public class AppraiserCommissionService {
 
     
     @Transactional(readOnly = true)
-    public List<AppraiserCommissionResponse> getMyCommissions(UUID appraiserId) {
+    public List<AppraiserCommissionResponse> getMyCommissions(UUID userId) {
         return commissionRepository
-            .findAllByAppraiserIdOrderByCalculatedAtDesc(appraiserId)
+            .findAllByAppraiserIdOrderByCalculatedAtDesc(findProfile(userId).getId())
             .stream()
             .map(commissionMapper::toResponse)
             .toList();
@@ -75,11 +71,10 @@ public class AppraiserCommissionService {
 
  
     @Transactional(readOnly = true)
-    public AppraiserCommissionResponse getMyCommission(UUID commissionId, UUID appraiserId) {
+    public AppraiserCommissionResponse getMyCommission(UUID commissionId, UUID userId) {
         AppraiserCommission commission = commissionRepository
-            .findByIdAndAppraiserId(commissionId, appraiserId)
-            .orElseThrow(() -> new IllegalArgumentException(
-                "Commission not found"));
+            .findByIdAndAppraiserId(commissionId, findProfile(userId).getId())
+            .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND));
 
         return commissionMapper.toResponse(commission);
     }
@@ -100,7 +95,11 @@ public class AppraiserCommissionService {
 
     private AppraiserCommission getCommissionOrThrow(UUID commissionId) {
         return commissionRepository.findById(commissionId)
-            .orElseThrow(() -> new IllegalArgumentException(
-                "Commission not found"));
+            .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    private Appraiser findProfile(UUID userId) {
+        return appraiserRepository.findByUserId(userId)
+            .orElseThrow(() -> new AppException(ErrorCode.APPRAISER_NOT_FOUND));
     }
 }

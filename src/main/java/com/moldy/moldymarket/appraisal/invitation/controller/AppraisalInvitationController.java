@@ -10,6 +10,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+
+import static com.moldy.moldymarket.config.PaginationConfig.validateSort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -49,7 +51,7 @@ public class AppraisalInvitationController {
                     invitationService.getByRequest(
                         requestId,
                         userDetails.getUserId(),
-                        pageable));
+                        validateSort(pageable, "id", "createdAt")));
     }
 
     //Appraiser xem
@@ -59,7 +61,7 @@ public class AppraisalInvitationController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PageableDefault(size = 20, sort = "createdAt") Pageable pageable) {
         return ApiResponse.success(
-                invitationService.getMyInvitations(userDetails.getUserId(), pageable));
+                invitationService.getMyInvitations(userDetails.getUserId(), validateSort(pageable, "id", "createdAt")));
     }
 
     

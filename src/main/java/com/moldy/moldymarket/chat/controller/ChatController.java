@@ -6,6 +6,8 @@ import com.moldy.moldymarket.chat.dto.response.MessageResponse;
 import com.moldy.moldymarket.chat.service.MessageService;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.common.ratelimit.RateLimiter;
+import com.moldy.moldymarket.common.ratelimit.RateLimitPolicy;
 import jakarta.validation.Valid;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +38,7 @@ import java.util.UUID;
 public class ChatController {
     MessageService messageService;
     SimpMessagingTemplate simpMessagingTemplate;
+    RateLimiter rateLimiter;
 
     @MessageMapping("/conversations/{conversationId}/send")
     public void sendMessage(
@@ -46,6 +49,7 @@ public class ChatController {
         if (principal == null) throw new AppException(ErrorCode.UNAUTHORIZED);
 
         UUID senderId = UUID.fromString(principal.getName());
+        rateLimiter.check(RateLimitPolicy.CHAT_SEND, senderId.toString());
 
         MessageResponse savedMessage = messageService.saveMessage(conversationId, senderId, request);
 

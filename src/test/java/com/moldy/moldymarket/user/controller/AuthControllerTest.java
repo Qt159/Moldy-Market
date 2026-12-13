@@ -22,6 +22,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -135,7 +136,7 @@ class AuthControllerTest {
                         containsString("Max-Age=2592000"),
                         containsString("Secure"),
                         containsString("HttpOnly"),
-                        containsString("SameSite=Strict"))))
+                        containsString("SameSite=Lax"))))
                 .andExpect(jsonPath("$.data.accessToken").value("login-access"))
                 .andExpect(jsonPath("$.data.refreshToken").doesNotHaveJsonPath());
 
@@ -162,6 +163,19 @@ class AuthControllerTest {
     }
 
     @Test
+    void rejectsPasswordsOverTheBcryptByteLimitBeforeAuthentication() throws Exception {
+        mvc.perform(post(AUTH_PATH + "/login")
+                        .header(AUTH_HEADER, "1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"user@example.test","password":"%s"}
+                                """.formatted("ế".repeat(25))))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(authenticationService);
+    }
+
+    @Test
     void refreshReadsCookieAndReturnsRotatedCookie() throws Exception {
         when(authenticationService.refresh("old-refresh"))
                 .thenReturn(tokens("new-access", "new-refresh"));
@@ -173,6 +187,29 @@ class AuthControllerTest {
                 .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString(COOKIE_NAME + "=new-refresh")))
                 .andExpect(jsonPath("$.data.accessToken").value("new-access"))
                 .andExpect(jsonPath("$.data.refreshToken").doesNotHaveJsonPath());
+    }
+
+    @Test
+    void adminRefreshAndLogoutUseOnlyTheAdminCookie() throws Exception {
+        Cookie userCookie = new Cookie(COOKIE_NAME, "user-refresh");
+        Cookie adminCookie = new Cookie("moldy_admin_refresh", "admin-refresh");
+        when(authenticationService.refresh("admin-refresh"))
+                .thenReturn(tokens("admin-access", "rotated-admin-refresh"));
+
+        mvc.perform(post(AUTH_PATH + "/refresh").header(AUTH_HEADER, "admin").cookie(userCookie))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(AUTH_PATH + "/refresh").header(AUTH_HEADER, "admin").cookie(userCookie, adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE,
+                        containsString("moldy_admin_refresh=rotated-admin-refresh")));
+        mvc.perform(post(AUTH_PATH + "/logout").header(AUTH_HEADER, "admin").cookie(userCookie, adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE,
+                        allOf(containsString("moldy_admin_refresh="), containsString("Max-Age=0"))));
+
+        verify(authenticationService).refresh("admin-refresh");
+        verify(authenticationService).logout("admin-refresh");
+        verifyNoMoreInteractions(authenticationService);
     }
 
     @Test

@@ -16,9 +16,8 @@ import com.moldy.moldymarket.dispute.repository.DisputeRepository;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.repository.OrderRepository;
-import com.moldy.moldymarket.order.service.OrderService;
+import com.moldy.moldymarket.order.service.OrderFundsService;
 import com.moldy.moldymarket.user.entity.User;
-import com.moldy.moldymarket.wallet.service.WalletService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -48,8 +47,7 @@ class DisputeServiceTest {
     @Mock OrderRepository orderRepository;
     @Mock CurrentUser currentUser;
     @Mock DisputeMapper disputeMapper;
-    @Mock OrderService orderService;
-    @Mock WalletService walletService;
+    @Mock OrderFundsService orderFundsService;
     @Mock ApplicationEventPublisher applicationEventPublisher;
     @Mock FileStorageService fileStorageService;
     @InjectMocks DisputeService disputeService;
@@ -84,9 +82,8 @@ class DisputeServiceTest {
     @Test
     void buyerCanOpenDisputeWithinReturnDeadline() {
         when(currentUser.findCurrentUser()).thenReturn(buyer);
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(completedOrder));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(completedOrder));
         when(disputeRepository.findByOrderId(orderId)).thenReturn(Optional.empty());
-        when(orderRepository.markDisputed(eq(orderId), any(Instant.class))).thenReturn(1);
         when(disputeMapper.toDisputeResponse(any(DisputeRequest.class))).thenReturn(mock(DisputeResponse.class));
 
         var request = new DisputeCreationRequest(orderId, DisputeReason.DAMAGED, "Item arrived cracked", List.of("https://img.test/1.jpg"));
@@ -94,7 +91,7 @@ class DisputeServiceTest {
 
         assertThat(response).isNotNull();
         verify(disputeRepository).save(any(DisputeRequest.class));
-        verify(orderRepository).markDisputed(eq(orderId), any(Instant.class));
+        assertThat(completedOrder.getStatus()).isEqualTo(OrderStatus.DISPUTED);
     }
 
     @Test
@@ -125,7 +122,7 @@ class DisputeServiceTest {
     void buyerCannotOpenDisputeAfterReturnDeadline() {
         ReflectionTestUtils.setField(completedOrder, "returnDeadline", Instant.now().minus(1, ChronoUnit.DAYS));
         when(currentUser.findCurrentUser()).thenReturn(buyer);
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(completedOrder));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(completedOrder));
 
         var request = new DisputeCreationRequest(orderId, DisputeReason.DAMAGED, "Too late", List.of());
         assertThatThrownBy(() -> disputeService.createDispute(request))
@@ -142,6 +139,9 @@ class DisputeServiceTest {
         ReflectionTestUtils.setField(dispute, "id", disputeId);
 
         when(currentUser.findCurrentUser()).thenReturn(admin);
+        when(disputeRepository.findOrderIdByDisputeId(disputeId)).thenReturn(Optional.of(orderId));
+        completedOrder.setStatus(OrderStatus.DISPUTED);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(completedOrder));
         when(disputeRepository.findById(disputeId)).thenReturn(Optional.of(dispute));
         when(disputeMapper.toDisputeResponse(dispute)).thenReturn(mock(DisputeResponse.class));
 
@@ -150,7 +150,8 @@ class DisputeServiceTest {
         assertThat(dispute.getStatus()).isEqualTo(DisputeStatus.REJECTED);
         assertThat(dispute.getReviewedBy()).isEqualTo(adminId);
         assertThat(dispute.getDecisionNote()).isEqualTo("Matches listing");
-        verify(orderService).completeDisputeOrder(orderId);
+        assertThat(completedOrder.getStatus()).isEqualTo(OrderStatus.COMPLETED);
+        verifyNoInteractions(orderFundsService);
     }
 
     @Test
@@ -162,14 +163,16 @@ class DisputeServiceTest {
         dispute.reject(adminId, "Matches listing");
 
         when(currentUser.findCurrentUser()).thenReturn(admin);
+        completedOrder.setStatus(OrderStatus.DISPUTED);
+        when(disputeRepository.findOrderIdByDisputeId(disputeId)).thenReturn(Optional.of(orderId));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(completedOrder));
         when(disputeRepository.findById(disputeId)).thenReturn(Optional.of(dispute));
 
         var request = new ReviewDisputeRequest(DisputeDecision.APPROVE, "Changed my mind");
         assertThatThrownBy(() -> disputeService.giveDecisionForDispute(disputeId, request))
                 .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.DISPUTE_INVALID_STATE);
-        verify(orderService, never()).refundDisputeOrder(any());
-        verify(walletService, never()).creditDisputeRefund(any(), any(), any(), any());
+        verifyNoInteractions(orderFundsService);
     }
 
     @Test
@@ -180,8 +183,10 @@ class DisputeServiceTest {
         ReflectionTestUtils.setField(dispute, "id", disputeId);
 
         when(currentUser.findCurrentUser()).thenReturn(admin);
+        when(disputeRepository.findOrderIdByDisputeId(disputeId)).thenReturn(Optional.of(orderId));
         when(disputeRepository.findById(disputeId)).thenReturn(Optional.of(dispute));
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(completedOrder));
+        completedOrder.setStatus(OrderStatus.DISPUTED);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(completedOrder));
         when(disputeMapper.toDisputeResponse(dispute)).thenReturn(mock(DisputeResponse.class));
 
         disputeService.giveDecisionForDispute(disputeId, new ReviewDisputeRequest(DisputeDecision.APPROVE, "Approved refund"));
@@ -189,8 +194,7 @@ class DisputeServiceTest {
         assertThat(dispute.getStatus()).isEqualTo(DisputeStatus.APPROVED);
         assertThat(dispute.getReviewedBy()).isEqualTo(adminId);
         assertThat(dispute.getDecisionNote()).isEqualTo("Approved refund");
-        verify(orderService).refundDisputeOrder(orderId);
-        verify(walletService).creditDisputeRefund(buyerId, orderId, "ORD-DSP01", BigDecimal.valueOf(100000));
+        verify(orderFundsService).refundDisputedOrder(orderId);
     }
 
     @Test

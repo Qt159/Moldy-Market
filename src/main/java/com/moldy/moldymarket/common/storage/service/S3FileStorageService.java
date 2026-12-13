@@ -119,6 +119,7 @@ public class S3FileStorageService implements FileStorageService {
                 .bucket(s3Properties.getBucketName())
                 .key(objectKey)
                 .contentType(contentType)
+                .contentLength(request.getFileSize())
                 .build();
 
         Duration expiration = Duration.ofMinutes(

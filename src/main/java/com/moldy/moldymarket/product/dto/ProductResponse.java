@@ -30,14 +30,16 @@ public record ProductResponse(
         @JsonInclude(JsonInclude.Include.NON_NULL) Long version,
         List<UUID> imageFileIds,
         List<MediaViewResponse> media,
-        boolean allowOffer
+        boolean allowOffer,
+        @JsonInclude(JsonInclude.Include.NON_NULL) UUID verifiedAppraiserId,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String catalogVariantKey
 ) {
     public ProductResponse(UUID id, UUID sellerId, UUID storeId, UUID categoryId, String title,
             String description, BigDecimal price, ProductCondition condition, ProductStatus status,
             PricingStrategy pricingStrategy, List<String> images, Map<String, Object> attributes,
             Instant createdAt, String removalReason, Long version) {
         this(id, sellerId, storeId, categoryId, title, description, price, condition, status,
-                pricingStrategy, images, attributes, createdAt, removalReason, version, List.of(), List.of(), true);
+                pricingStrategy, images, attributes, createdAt, removalReason, version, List.of(), List.of(), true, null, null);
     }
 
     public ProductResponse(UUID id, UUID sellerId, UUID storeId, UUID categoryId, String title,
@@ -46,6 +48,6 @@ public record ProductResponse(
             Instant createdAt, String removalReason, Long version, List<UUID> imageFileIds,
             List<MediaViewResponse> media) {
         this(id, sellerId, storeId, categoryId, title, description, price, condition, status,
-                pricingStrategy, images, attributes, createdAt, removalReason, version, imageFileIds, media, true);
+                pricingStrategy, images, attributes, createdAt, removalReason, version, imageFileIds, media, true, null, null);
     }
 }

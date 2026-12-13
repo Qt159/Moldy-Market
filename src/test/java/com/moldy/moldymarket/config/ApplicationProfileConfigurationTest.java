@@ -44,7 +44,8 @@ class ApplicationProfileConfigurationTest {
         assertThat(environment.getProperty("aws.s3.region")).isEqualTo("ap-south-1");
         assertThat(environment.getProperty("springdoc.swagger-ui.enabled", Boolean.class)).isTrue();
         assertThat(environment.getProperty("springdoc.api-docs.enabled", Boolean.class)).isTrue();
-        assertThat(environment.getProperty("app.cors.allowed-origins")).isEqualTo("http://localhost:5173");
+        assertThat(environment.getProperty("app.cors.allowed-origins").split(","))
+                .containsExactlyInAnyOrder("http://localhost:5173", "http://localhost:5174");
         assertThat(environment.getProperty("app.rate-limit.store")).isEqualTo("memory");
         assertThat(environment.getProperty("notifications.outbox.enabled", Boolean.class)).isFalse();
         assertThat(environment.getProperty("aws.sqs.notification-queue-url")).isEmpty();
@@ -84,7 +85,7 @@ class ApplicationProfileConfigurationTest {
                 .isEqualTo("verify-full");
         assertThat(environment.getProperty("spring.datasource.hikari.data-source-properties.sslrootcert"))
                 .isEqualTo("/etc/moldy-market/global-bundle.pem");
-        assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("none");
+        assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
         assertThat(environment.getProperty("spring.jpa.open-in-view", Boolean.class)).isFalse();
         assertThat(environment.getProperty("spring.sql.init.mode")).isEqualTo("never");
         assertThat(environment.getProperty("springdoc.swagger-ui.enabled", Boolean.class)).isFalse();
@@ -95,6 +96,7 @@ class ApplicationProfileConfigurationTest {
         assertThat(environment.getProperty("spring.data.redis.host")).isEqualTo("redis.example.test");
         assertThat(environment.getProperty("aws.region")).isEqualTo("ap-south-1");
         assertThat(environment.getProperty("aws.s3.bucket-name")).isEqualTo("moldy-market-test");
+        assertThat(environment.getProperty("aws.dynamodb.notifications-table")).isNull();
         assertThat(environment.getProperty("notifications.outbox.enabled", Boolean.class)).isTrue();
         assertThat(environment.getProperty("aws.sqs.notification-queue-url")).isEmpty();
         assertThat(environment.getProperty("sePay.webhook.secret-key"))

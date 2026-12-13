@@ -1,0 +1,277 @@
+<section id="moldy-preview" aria-label="Bản xem thử giao diện quản trị Moldy Market">
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap');
+    #moldy-preview {
+      color-scheme: light;
+      --ink: #172b28;
+      --muted: #526761;
+      --canvas: #f3f7f5;
+      --paper: #fff;
+      --line: #dce6e1;
+      --brand: #12664f;
+      --accent: #12664f;
+      --accent-soft: #e3f2e9;
+      --radius: 14px;
+      --warn: #8b460b;
+      --warn-bg: #fff3df;
+      --rail: #172b28;
+      --row-space: 13px;
+      background: var(--canvas);
+      color: var(--ink);
+      font: 400 13px/1.55 'Be Vietnam Pro', system-ui, sans-serif;
+      text-align: left;
+    }
+    #moldy-preview *, #moldy-preview *::before, #moldy-preview *::after { box-sizing: border-box; }
+    #moldy-preview :where(h1, h2, p, dl, dd, figure) { margin: 0; }
+    #moldy-preview [hidden] { display: none !important; }
+    #moldy-preview .mp-shell { display: grid; grid-template-columns: 174px minmax(0, 1fr); min-height: 630px; }
+    #moldy-preview .mp-rail { background: var(--rail); color: #d3e2dc; padding: 24px 12px; }
+    #moldy-preview .mp-brand { display: flex; align-items: center; gap: 9px; color: white; font-weight: 700; margin: 0 5px 33px; }
+    #moldy-preview .mp-logo { display: grid; place-items: center; width: 33px; height: 33px; flex: none; border-radius: 9px; color: #123c30; background: #abdfc1; font-size: 11px; }
+    #moldy-preview .mp-nav-label { color: #b5c8bf; margin: 0 8px 8px; font-size: 11px; }
+    #moldy-preview .mp-nav { display: grid; gap: 4px; }
+    #moldy-preview :where(button,select,input) { font: inherit; }
+    #moldy-preview button { cursor: pointer; transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 150ms ease; }
+    #moldy-preview button:active { transform: translateY(1px); }
+    #moldy-preview :where(button,select,input):focus-visible { outline: 2px solid #257de8; outline-offset: 3px; }
+    #moldy-preview .mp-nav button { display: flex; align-items: center; gap: 9px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; min-height: 42px; padding: 8px; }
+    #moldy-preview .mp-nav button:hover { background: #24463a; }
+    #moldy-preview .mp-nav button[aria-current="page"] { background: #31574a; color: white; font-weight: 600; }
+    #moldy-preview i, #moldy-preview svg.lucide { width: 16px; height: 16px; flex: none; }
+    #moldy-preview .mp-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 54px; padding: 10px 24px; background: var(--paper); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    #moldy-preview .mp-top strong { color: var(--ink); font-weight: 600; }
+    #moldy-preview .mp-demo { border-radius: 99px; background: var(--canvas); padding: 4px 9px; text-align: center; }
+    #moldy-preview .mp-page { padding: 21px 24px 24px; }
+    #moldy-preview .mp-heading, #moldy-preview .mp-section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 14px; }
+    #moldy-preview h1 { font-size: clamp(22px, 4vw, 29px); letter-spacing: -.045em; font-weight: 700; line-height: 1.2; }
+    #moldy-preview h2 { font-size: 15px; font-weight: 700; letter-spacing: -.02em; }
+    #moldy-preview .mp-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+    #moldy-preview .mp-dates { color: var(--muted); font-size: 11px; }
+    #moldy-preview .mp-work, #moldy-preview .mp-insights { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 12px; margin-top: 17px; }
+    #moldy-preview .mp-surface { border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); padding: 15px; min-width: 0; }
+    #moldy-preview .mp-priority { background: var(--warn-bg); border-color: #efdfc0; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
+    #moldy-preview .mp-priority h2 { color: var(--warn); display: flex; align-items: center; gap: 7px; }
+    #moldy-preview .mp-priority-main { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+    #moldy-preview .mp-priority-main strong { line-height: 1; font-size: 34px; letter-spacing: -.05em; }
+    #moldy-preview .mp-priority-main span { font-weight: 600; }
+    #moldy-preview .mp-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; max-width: 100%; width: fit-content; padding: 6px 11px; border-radius: 8px; border: 1px solid var(--line); color: var(--ink); background: var(--paper); font-weight: 600; }
+    #moldy-preview .mp-button:hover { background: var(--canvas); border-color: #a5beb2; }
+    #moldy-preview .mp-button-main { color: white; background: var(--accent); border-color: var(--accent); }
+    #moldy-preview .mp-button-main:hover { background: color-mix(in srgb, var(--accent) 84%, black); border-color: transparent; }
+    #moldy-preview .mp-list { margin-top: 6px; }
+    #moldy-preview .mp-list div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 5px 0; }
+    #moldy-preview .mp-list div + div { border-top: 1px solid var(--line); }
+    #moldy-preview .mp-list dt { color: var(--muted); }
+    #moldy-preview :where(dd, .mp-amount, .mp-date, .mp-bar b) { font-variant-numeric: tabular-nums; }
+    #moldy-preview .mp-kpis { margin-top: 21px; }
+    #moldy-preview .mp-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 8px; padding: 0; }
+    #moldy-preview .mp-metrics div { min-width: 0; padding: 13px; }
+    #moldy-preview .mp-metrics div + div { border-left: 1px solid var(--line); }
+    #moldy-preview .mp-metrics dt { color: var(--muted); font-size: 11px; }
+    #moldy-preview .mp-metrics dd { margin-top: 3px; font-size: clamp(16px, 2.1vw, 23px); font-weight: 700; letter-spacing: -.04em; overflow-wrap: anywhere; }
+    #moldy-preview .mp-metrics small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
+    #moldy-preview .mp-chart-unit { color: var(--muted); font-size: 11px; }
+    #moldy-preview .mp-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 86px auto; gap: 5px 6px; margin-top: 17px; }
+    #moldy-preview .mp-scale { display: flex; flex-direction: column; justify-content: space-between; color: var(--muted); font-size: 10px; }
+    #moldy-preview .mp-plot { display: grid; grid-template-columns: repeat(3, 1fr); align-items: end; height: 86px; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(to top, transparent 0 42px, var(--line) 42px 43px); }
+    #moldy-preview .mp-bar { position: relative; justify-self: center; width: min(45%, 49px); height: var(--bar-height); border-radius: 5px 5px 0 0; background: var(--accent); }
+    #moldy-preview .mp-bar b { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -2px); color: var(--ink); font-size: 11px; }
+    #moldy-preview .mp-x { grid-column: 2; display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; font-size: 11px; color: var(--muted); }
+    #moldy-preview .mp-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 9px; margin: 16px 0 11px; }
+    #moldy-preview .mp-field { display: grid; gap: 4px; color: var(--muted); flex: 1 1 160px; }
+    #moldy-preview .mp-filter-status { flex-grow: 0; }
+    #moldy-preview :where(input,select) { min-height: 38px; min-width: 0; width: 100%; padding: 5px 9px; border-radius: 8px; border: 1px solid #a7bdb2; color: var(--ink); background: var(--paper); }
+    #moldy-preview .mp-table-wrap { overflow-x: auto; padding: 0; }
+    #moldy-preview .mp-table { width: 100%; border-collapse: collapse; text-align: left; }
+    #moldy-preview .mp-table :where(th,td) { padding: var(--row-space) 10px; border-bottom: 1px solid var(--line); }
+    #moldy-preview .mp-table thead { background: #edf4f0; }
+    #moldy-preview .mp-table th { font-weight: 600; color: var(--muted); font-size: 11px; }
+    #moldy-preview .mp-table tbody tr:last-child td { border-bottom: 0; }
+    #moldy-preview .mp-table tbody tr:hover { background: #f4f9f6; }
+    #moldy-preview .mp-table .mp-num { text-align: right; white-space: nowrap; }
+    #moldy-preview .mp-link { min-height: 30px; padding: 2px; border: 0; background: transparent; color: var(--brand); font-size: 12px; font-weight: 700; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+    #moldy-preview .mp-link:hover { color: #09392c; }
+    #moldy-preview .mp-status { display: inline-flex; align-items: baseline; gap: 5px; border-radius: 99px; padding: 3px 7px; background: #eff1f0; color: #4d5b56; font-size: 11px; font-weight: 500; }
+    #moldy-preview .mp-status::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: none; align-self: center; }
+    #moldy-preview .mp-status[data-state="waiting"] { color: var(--warn); background: var(--warn-bg); }
+    #moldy-preview .mp-status[data-state="complete"] { color: #0c6248; background: var(--accent-soft); }
+    #moldy-preview .mp-count { margin: 7px 0; color: var(--muted); font-size: 12px; }
+    #moldy-preview .mp-empty { padding: 20px; text-align: center; }
+    #moldy-preview .mp-empty button { margin-top: 10px; }
+    #moldy-preview dialog { width: min(355px, calc(100% - 28px)); color: var(--ink); }
+    #moldy-preview dialog::backdrop { background: rgb(15 38 30 / .42); }
+    #moldy-preview dialog form { margin-top: 14px; }
+    @media (max-width: 760px) {
+      #moldy-preview .mp-shell { grid-template-columns: minmax(0, 1fr); min-height: auto; }
+      #moldy-preview .mp-rail { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 10px; padding: 8px 12px; }
+      #moldy-preview .mp-brand { margin: 0; }
+      #moldy-preview .mp-nav-label { display: none; }
+      #moldy-preview .mp-nav { display: flex; flex-wrap: wrap; }
+      #moldy-preview .mp-nav button { min-height: 36px; }
+    }
+    @media (max-width: 515px) {
+      #moldy-preview .mp-work, #moldy-preview .mp-insights { grid-template-columns: minmax(0, 1fr); }
+      #moldy-preview .mp-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #moldy-preview .mp-metrics div:nth-child(3) { border-left: 0; }
+      #moldy-preview .mp-metrics div:nth-child(n+3) { border-top: 1px solid var(--line); }
+      #moldy-preview .mp-page, #moldy-preview .mp-top { padding-inline: 12px; }
+      #moldy-preview .mp-table .mp-date { display: none; }
+    }
+    @media (pointer: coarse) {
+      #moldy-preview :where(.mp-button,.mp-nav button,.mp-link,input,select) { min-height: 44px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #moldy-preview button { transition: none; }
+      #moldy-preview button:active { transform: none; }
+    }
+  </style>
+  <div class="mp-shell" lang="vi">
+    <aside class="mp-rail">
+      <div class="mp-brand"><span class="mp-logo" aria-hidden="true">MM</span>Moldy Market</div>
+      <p class="mp-nav-label">Không gian quản trị</p>
+      <nav class="mp-nav" aria-label="Điều hướng bản xem thử">
+        <button type="button" data-page="overview" aria-current="page"><i data-lucide="layout-dashboard" aria-hidden="true"></i>Tổng quan</button>
+        <button type="button" data-page="orders"><i data-lucide="package" aria-hidden="true"></i>Đơn hàng</button>
+      </nav>
+    </aside>
+    <div>
+      <div class="mp-top"><span>Quản trị &nbsp;/&nbsp; <strong data-breadcrumb>Tổng quan</strong></span><span class="mp-demo">Bản xem thử</span></div>
+      <section class="mp-page" data-view="overview" aria-label="Tổng quan">
+        <div class="mp-heading">
+          <div><h1>Tổng quan vận hành</h1><p class="mp-sub">Theo dõi việc cần xử lý và tình hình giao dịch trên sàn.</p></div>
+        </div>
+        <div class="mp-work">
+          <section class="mp-surface mp-priority" aria-labelledby="mp-priority-title">
+            <h2 id="mp-priority-title"><i data-lucide="clock-3" aria-hidden="true"></i> Cần xử lý</h2>
+            <div class="mp-priority-main"><strong>2</strong><span>đơn chờ bắt đầu giao</span></div>
+            <button class="mp-button mp-button-main" type="button" data-open-queue>Xem 2 đơn hàng <i data-lucide="arrow-right" aria-hidden="true"></i></button>
+          </section>
+          <section class="mp-surface">
+            <h2>Theo dõi vận hành</h2>
+            <dl class="mp-list"><div><dt>Đơn đang giao</dt><dd>0</dd></div><div><dt>Hồ sơ chờ duyệt</dt><dd>0</dd></div><div><dt>Khiếu nại chờ xử lý</dt><dd>0</dd></div><div><dt>Rút tiền chờ duyệt</dt><dd>0</dd></div></dl>
+          </section>
+        </div>
+        <section class="mp-kpis">
+          <div class="mp-section-head"><h2>Kết quả kinh doanh</h2><span class="mp-dates">03/11–02/12/2026 · Giờ Việt Nam</span></div>
+          <dl class="mp-surface mp-metrics">
+            <div><dt>Giá trị giao dịch (GMV)</dt><dd>40.002.000 ₫</dd><small>7 đơn tạo trong kỳ</small></div>
+            <div><dt>Doanh thu hoàn tất</dt><dd>1.000 ₫</dd><small>1 đơn hoàn tất</small></div>
+            <div><dt>Phí nền tảng</dt><dd>0 ₫</dd></div>
+            <div><dt>Người dùng</dt><dd>16</dd><small>4 mới trong kỳ</small></div>
+          </dl>
+        </section>
+        <div class="mp-insights">
+          <figure class="mp-surface" aria-label="Đơn tạo mới theo ngày, 4 đơn vào 20 tháng 11, 1 đơn vào 21 tháng 11 và 2 đơn vào 22 tháng 11 năm 2026">
+            <h2>Đơn tạo mới theo ngày</h2><p class="mp-sub">Số đơn · 20–22/11/2026 · Theo ảnh danh sách</p>
+            <div class="mp-chart" aria-hidden="true"><div class="mp-scale"><span>4</span><span>2</span><span>0</span></div><div class="mp-plot"><span class="mp-bar" style="--bar-height:100%"><b>4</b></span><span class="mp-bar" style="--bar-height:25%"><b>1</b></span><span class="mp-bar" style="--bar-height:50%"><b>2</b></span></div><div class="mp-x"><span>20/11</span><span>21/11</span><span>22/11</span></div></div>
+          </figure>
+          <section class="mp-surface">
+            <h2>Dòng tiền hiện tại</h2>
+            <dl class="mp-list"><div><dt>Đang giữ ký quỹ</dt><dd>0 ₫</dd></div><div><dt>Ký quỹ đang khiếu nại</dt><dd>0 ₫</dd></div><div><dt>Chờ giải ngân</dt><dd>0 ₫</dd></div><div><dt>Đã chi trả rút tiền</dt><dd>0 ₫</dd></div></dl>
+          </section>
+        </div>
+      </section>
+      <section class="mp-page" data-view="orders" aria-label="Đơn hàng" hidden>
+        <div class="mp-heading"><div><h1>Đơn hàng</h1><p class="mp-sub">Tra cứu đơn và theo dõi trạng thái vận chuyển.</p></div></div>
+        <div class="mp-filters">
+          <label class="mp-field">Tìm mã đơn<input type="search" placeholder="Nhập mã đơn…" data-search></label>
+          <label class="mp-field mp-filter-status">Trạng thái<select data-filter><option value="all">Tất cả</option><option value="waiting">Đã xác nhận</option><option value="complete">Hoàn tất</option><option value="cancelled">Đã hủy</option><option value="expired">Hết hạn</option></select></label>
+        </div>
+        <p class="mp-count" aria-live="polite" data-count></p>
+        <div class="mp-surface mp-table-wrap" data-results>
+          <table class="mp-table">
+            <thead><tr><th scope="col">Mã đơn</th><th scope="col">Trạng thái</th><th scope="col" class="mp-num">Tổng tiền</th><th scope="col" class="mp-date">Ngày tạo</th></tr></thead>
+            <tbody data-orders></tbody>
+          </table>
+        </div>
+        <div class="mp-surface mp-empty" data-empty hidden><h2>Không tìm thấy đơn hàng</h2><p class="mp-sub">Thử mã đơn khác hoặc xóa bộ lọc.</p><button type="button" class="mp-button" data-clear>Xóa bộ lọc</button></div>
+      </section>
+    </div>
+  </div>
+  <dialog class="mp-surface" aria-labelledby="mp-order-title" lang="vi">
+    <h2 id="mp-order-title"></h2>
+    <dl class="mp-list"><div><dt>Trạng thái</dt><dd data-detail-status></dd></div><div><dt>Tổng tiền</dt><dd data-detail-total></dd></div><div><dt>Ngày tạo</dt><dd data-detail-date></dd></div></dl>
+    <form method="dialog"><button class="mp-button" type="submit" autofocus>Đóng</button></form>
+  </dialog>
+  <script>
+    (() => {
+      const root = document.getElementById('moldy-preview');
+      const get = (selector) => root.querySelector(selector);
+      const search = get('[data-search]');
+      const filter = get('[data-filter]');
+      const orderBody = get('[data-orders]');
+      const dialog = get('dialog');
+      const labels = { waiting: 'Đã xác nhận', complete: 'Hoàn tất', cancelled: 'Đã hủy', expired: 'Hết hạn' };
+      const orders = [
+        ['ORD-NJQJ8', 'complete', '1.000 ₫', '22/11/2026, 20:40'],
+        ['ORD-FFFSA', 'cancelled', '1.000 ₫', '22/11/2026, 20:26'],
+        ['ORD-V1ISP', 'cancelled', '1.000 ₫', '21/11/2026, 09:54'],
+        ['ORD-0UUE0', 'waiting', '1.000 ₫', '20/11/2026, 16:49'],
+        ['ORD-5MZVX', 'expired', '1.000 ₫', '20/11/2026, 16:39'],
+        ['ORD-KMWIE', 'expired', '1.000 ₫', '20/11/2026, 16:06'],
+        ['ORD-P79DX', 'waiting', '40.000.000 ₫', '20/11/2026, 16:04']
+      ];
+
+      function renderOrders() {
+        const query = search.value.trim().toUpperCase();
+        const visibleOrders = orders.filter(([id, status]) => id.includes(query) && (filter.value === 'all' || filter.value === status));
+        get('[data-count]').textContent = `${visibleOrders.length} đơn hàng`;
+        get('[data-empty]').hidden = visibleOrders.length > 0;
+        get('[data-results]').hidden = visibleOrders.length === 0;
+        orderBody.innerHTML = visibleOrders.map(([id, status, amount, date]) => `<tr><td><button class="mp-link" type="button" data-order="${id}" aria-label="Xem chi tiết ${id}">${id}</button></td><td><span class="mp-status" data-state="${status}">${labels[status]}</span></td><td class="mp-num mp-amount">${amount}</td><td class="mp-date">${date}</td></tr>`).join('');
+      }
+
+      function showPage(page) {
+        for (const view of root.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
+        for (const button of root.querySelectorAll('[data-page]')) {
+          if (button.dataset.page === page) button.setAttribute('aria-current', 'page');
+          else button.removeAttribute('aria-current');
+        }
+        get('[data-breadcrumb]').textContent = page === 'orders' ? 'Đơn hàng' : 'Tổng quan';
+      }
+
+      function openOrder(id) {
+        const [, status, amount, date] = orders.find(([orderId]) => orderId === id);
+        get('#mp-order-title').textContent = id;
+        get('[data-detail-status]').textContent = labels[status];
+        get('[data-detail-total]').textContent = amount;
+        get('[data-detail-date]').textContent = date;
+        dialog.showModal();
+      }
+
+      for (const button of root.querySelectorAll('[data-page]')) button.addEventListener('click', () => showPage(button.dataset.page));
+      get('[data-open-queue]').addEventListener('click', () => {
+        search.value = '';
+        filter.value = 'waiting';
+        renderOrders();
+        showPage('orders');
+        filter.focus();
+      });
+      get('[data-clear]').addEventListener('click', () => {
+        search.value = '';
+        filter.value = 'all';
+        renderOrders();
+        search.focus();
+      });
+      search.addEventListener('input', renderOrders);
+      filter.addEventListener('change', renderOrders);
+      orderBody.addEventListener('click', (event) => {
+        const order = event.target.closest('button[data-order]');
+        if (order) openOrder(order.dataset.order);
+      });
+      renderOrders();
+
+      if (globalThis.Tweak) {
+        const design = { accent: '#12664f', radius: 14, density: 'Thoáng' };
+        const tweak = new Tweak({ container: root, onChange: () => {
+          root.style.setProperty('--accent', design.accent);
+          root.style.setProperty('--radius', `${design.radius}px`);
+          root.style.setProperty('--row-space', design.density === 'Gọn' ? '8px' : '13px');
+        } });
+        tweak.addColorPicker(design, 'accent', { label: 'Màu nhấn', reference: '--accent' });
+        tweak.addSlider(design, 'radius', { label: 'Bo góc', min: 4, max: 20, unit: 'px' });
+        tweak.addSelect(design, 'density', { label: 'Mật độ bảng', options: ['Thoáng', 'Gọn'] });
+      }
+    })();
+  </script>
+</section>
