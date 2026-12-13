@@ -5,13 +5,13 @@ import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
 import com.moldy.moldymarket.order.enums.OrderStatus;
+import org.springframework.context.ApplicationEventPublisher;
 import com.moldy.moldymarket.order.entity.CheckoutVoucher;
 import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
 import com.moldy.moldymarket.order.repository.CheckoutVoucherRepository;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
-import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
 import com.moldy.moldymarket.product.repository.ProductRepository;
 import com.moldy.moldymarket.voucher.service.VoucherService;
@@ -75,8 +75,6 @@ public class CheckoutPaymentService {
                     oldStatus, OrderStatus.CONFIRMED));
         }
         checkout.markPaid();
-        applicationEventPublisher.publishEvent(new PaymentCompletedEvent(
-                payment.getId(), checkoutId, payment.getPayerId(), payment.getAmount(), paidAt));
         List<UUID> voucherIds = checkoutVoucherRepository.findAllByCheckoutGroupId(checkoutId)
                 .stream().map(CheckoutVoucher::getVoucherId).toList();
         voucherService.finalizeReservations(voucherIds);
