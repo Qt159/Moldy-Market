@@ -5,6 +5,7 @@ import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.wallet.dto.response.WalletResponse;
 import com.moldy.moldymarket.wallet.dto.response.WalletTransactionResponse;
+import com.moldy.moldymarket.wallet.entity.TransferEvidence;
 import com.moldy.moldymarket.wallet.entity.Wallet;
 import com.moldy.moldymarket.wallet.entity.WalletTransaction;
 import com.moldy.moldymarket.wallet.enums.TransactionType;
@@ -29,6 +30,7 @@ public class WalletService {
     WalletRepository walletRepository;
     WalletTransactionRepository walletTransactionRepository;
     WalletMapper walletMapper;
+    TransferEvidenceService transferEvidenceService;
     CurrentUser currentUser;
 
     //Whenever users are created, their wallet is also created
@@ -68,10 +70,12 @@ public class WalletService {
     public List<WalletTransactionResponse> getMyTransactions() {
         UUID userId = currentUser.findCurrentUser().getId();
         Wallet wallet = getOrCreateWallet(userId);
-        return walletTransactionRepository.findAllByWalletIdOrderByCreatedAtDesc(wallet.getId())
-                .stream()
-                .map(WalletTransactionResponse::from)
-                .toList();
+        List<WalletTransaction> txs = walletTransactionRepository.findAllByWalletIdOrderByCreatedAtDesc(wallet.getId());
+        var evidence = transferEvidenceService.findForTransactions(txs);
+        return txs.stream()
+                .map(tx -> WalletTransactionResponse.from(tx).withEvidence(evidence.get(
+                        TransferEvidenceService.key(tx.getReferenceType(), tx.getReferenceId())
+                ))).toList();
     }
 
     @Transactional

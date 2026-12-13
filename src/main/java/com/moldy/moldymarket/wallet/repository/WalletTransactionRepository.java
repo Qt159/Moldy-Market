@@ -9,6 +9,8 @@ import java.util.List;
 @Repository
 public interface WalletTransactionRepository extends JpaRepository<WalletTransaction, Long> {
     boolean existsByIdempotencyKey(String idempotencyKey);
+    boolean existsByReferenceTypeAndReferenceId(String referenceType, String referenceId);
 
     List<WalletTransaction> findAllByWalletIdOrderByCreatedAtDesc(Long walletId);
+
 }

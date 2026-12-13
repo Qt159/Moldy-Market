@@ -3,6 +3,7 @@ package com.moldy.moldymarket.wallet.service;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
+import com.moldy.moldymarket.wallet.enums.EvidenceKind;
 import com.moldy.moldymarket.wallet.payout.PayoutResult;
 import com.moldy.moldymarket.wallet.payout.PayoutService;
 import com.moldy.moldymarket.wallet.config.WithdrawalAutoApprovalProperties;
@@ -49,6 +50,7 @@ public class WithdrawalService {
     PayoutService payoutService;
     ApplicationEventPublisher events;
     CurrentUser currentUser;
+    TransferEvidenceService transferEvidenceService;
 
 
     @Transactional(timeout = 30)
@@ -254,7 +256,10 @@ public class WithdrawalService {
         Withdrawal withdrawal = withdrawalRepository.findById(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
         requireStatus(withdrawal, WithdrawalStatus.PROCESSING);
-        return withdrawalMapper.toWithdrawalResponse(doComplete(withdrawal));
+        Withdrawal done = doComplete(withdrawal);
+        transferEvidenceService.record(EvidenceKind.WITHDRAWAL, TransferEvidenceService.REF_WITHDRAWAL,
+                String.valueOf(done.getId()), proofIds, withdrawal.getTransferNote(), adminId);
+        return withdrawalMapper.toWithdrawalResponse(done).withProof(proofMedia(done));
     }
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(timeout = 30)
