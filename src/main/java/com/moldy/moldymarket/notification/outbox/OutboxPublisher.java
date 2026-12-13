@@ -37,7 +37,7 @@ public class OutboxPublisher {
             @Value("${outbox.publisher.initial-retry-delay:5s}") Duration initialDelay,
             @Value("${outbox.publisher.max-retry-delay:1h}") Duration maxDelay,
             @Value("${outbox.publisher.claim-lease:2m}") Duration claimLease) {
-        if (batchSize < 1 || batchSize > 100 || maxRetries < 1
+        if (batchSize < 1 || batchSize > 10 || maxRetries < 1
                 || initialDelay.isNegative() || initialDelay.isZero()
                 || maxDelay.compareTo(initialDelay) < 0
                 || claimLease.isNegative() || claimLease.isZero()) {
@@ -61,41 +61,77 @@ public class OutboxPublisher {
     public void publishAvailable() {
         UUID token = UUID.randomUUID();
         List<ClaimedOutboxEvent> claimed = repository.claimBatch(batchSize, claimLease, token);
-        claimed.forEach(this::publishOne);
+        if (claimed.isEmpty()) return;
+
+        java.util.LinkedHashMap<Integer, ClaimedOutboxEvent> rowsByIndex = new java.util.LinkedHashMap<>();
+        java.util.ArrayList<NotificationEvent> events = new java.util.ArrayList<>();
+
+        for (int i = 0; i < claimed.size(); i++) {
+            ClaimedOutboxEvent row = claimed.get(i);
+            try {
+                NotificationEvent event = objectMapper.readValue(row.payload(), NotificationEvent.class);
+                if (event == null) throw new IllegalStateException("Null notification event");
+                rowsByIndex.put(events.size(), row);
+                events.add(event);
+            } catch (Exception exception) {
+                recordFailure(row, exception);
+            }
+        }
+
+        if (events.isEmpty()) return;
+
+        NotificationPublisher.BatchPublishResult result;
+        try {
+            result = publisher.publishBatch(events);
+        } catch (Exception exception) {
+            for (ClaimedOutboxEvent row : rowsByIndex.values()) {
+                recordFailure(row, exception);
+            }
+            return;
+        }
+
+        for (var entry : rowsByIndex.entrySet()) {
+            int eventIndex = entry.getKey();
+            ClaimedOutboxEvent row = entry.getValue();
+            if (result.successfulIndexes().contains(eventIndex)) {
+                markPublished(row);
+            } else {
+                String error = result.failures().getOrDefault(eventIndex, "SQS_BATCH_FAILURE");
+                recordFailure(row, new PublishBatchException(error));
+            }
+        }
     }
 
-    private void publishOne(ClaimedOutboxEvent row) {
-        try {
-            NotificationEvent event = objectMapper.readValue(row.payload(), NotificationEvent.class);
+    private static final class PublishBatchException extends RuntimeException {
+        PublishBatchException(String message) {
+            super(message);
+        }
+    }
 
-            publisher.publish(event);
+    private void markPublished(ClaimedOutboxEvent row) {
+        if (repository.markPublished(row.id(), row.claimToken())) {
+            log.info("Outbox event published. outboxId={}, notificationId={}",
+                    row.id(), row.notificationId());
+        } else {
+            log.warn("Outbox claim lost after publish. outboxId={}, notificationId={}. " +
+                    "Event may be published twice, but DynamoDB idempotency will prevent duplicates.",
+                    row.id(), row.notificationId());
+        }
+    }
 
-            if (repository.markPublished(row.id(), row.claimToken())) {
-                log.info("Outbox event published. outboxId={}, notificationId={}",
-                        row.id(), row.notificationId());
-            } else {
-                log.warn("Outbox claim lost after publish. outboxId={}, notificationId={}. " +
-                        "Event may be published twice, but DynamoDB idempotency will prevent duplicates.",
-                        row.id(), row.notificationId());
-            }
-        } catch (Exception exception) {
-            Duration delay = retryDelay(row.retryCount());
-            boolean updated = repository.recordFailure(row.id(), row.claimToken(), maxRetries,
-                    delay, safeError(exception));
+    private void recordFailure(ClaimedOutboxEvent row, Exception exception) {
+        Duration delay = retryDelay(row.retryCount());
+        boolean updated = repository.recordFailure(row.id(), row.claimToken(), maxRetries,
+                delay, safeError(exception));
 
-            if (updated && row.retryCount() + 1 < maxRetries) {
-                log.warn("Outbox publish failed, will retry. outboxId={}, notificationId={}, " +
-                        "retryCount={}, nextRetryInSeconds={}",
-                        row.id(), row.notificationId(), row.retryCount() + 1, delay.toSeconds());
-            } else if (updated) {
-                log.error("Outbox publish failed permanently after {} retries. " +
-                        "Manual intervention required. outboxId={}, notificationId={}",
-                        maxRetries, row.id(), row.notificationId());
-            } else {
-                log.debug("Outbox publish failed but claim was lost. " +
-                        "Another worker may retry. outboxId={}, notificationId={}",
-                        row.id(), row.notificationId());
-            }
+        if (updated && row.retryCount() + 1 < maxRetries) {
+            log.warn("Outbox publish failed, will retry. outboxId={}, notificationId={}, " +
+                    "retryCount={}, nextRetryInSeconds={}",
+                    row.id(), row.notificationId(), row.retryCount() + 1, delay.toSeconds());
+        } else if (updated) {
+            log.error("Outbox publish failed permanently after {} retries. " +
+                    "Manual intervention required. outboxId={}, notificationId={}",
+                    maxRetries, row.id(), row.notificationId());
         }
     }
 

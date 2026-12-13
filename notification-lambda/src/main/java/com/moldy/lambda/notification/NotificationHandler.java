@@ -70,6 +70,8 @@ public class NotificationHandler
                     continue;
                 }
 
+                dynamoDbService.saveNotificationIfAbsent(notification);
+
                 if (shouldSendEmail(notification)) {
                     processEmail(notification, context);
                 }

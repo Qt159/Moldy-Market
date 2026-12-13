@@ -12,6 +12,7 @@ import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,6 +23,15 @@ import static org.mockito.Mockito.when;
 class DynamoDbServiceTest {
     private final DynamoDbClient client = mock(DynamoDbClient.class);
     private final DynamoDbService service = new DynamoDbService(client, "notification-delivery");
+
+    @Test
+    void notificationRecordUsesEventIdAndIsIdempotent() {
+        when(client.putItem(any(PutItemRequest.class))).thenThrow(
+                ConditionalCheckFailedException.builder().message("duplicate").build());
+
+        assertThat(service.saveNotificationIfAbsent(event())).isFalse();
+        verify(client).putItem(any(PutItemRequest.class));
+    }
 
     @Test
     void completedDuplicateIsAcknowledged() {

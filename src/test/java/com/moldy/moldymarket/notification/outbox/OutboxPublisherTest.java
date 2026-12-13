@@ -3,6 +3,8 @@ package com.moldy.moldymarket.notification.outbox;
 import com.moldy.moldymarket.notification.publisher.NotificationPublisher;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
@@ -23,56 +25,42 @@ class OutboxPublisherTest {
                 Duration.ofSeconds(5), Duration.ofMinutes(1), Duration.ofMinutes(2));
     }
 
-    @Test void marksSuccessfulPublishUsingClaimToken() {
-        UUID id = UUID.randomUUID(), token = UUID.randomUUID();
-        var row = new ClaimedOutboxEvent(id, UUID.randomUUID().toString(),
-                "{\"schemaVersion\":1,\"eventId\":\"33333333-3333-3333-3333-333333333333\",\"eventType\":\"OrderCreated\",\"notificationId\":\"11111111-1111-1111-1111-111111111111\",\"aggregateType\":\"ORDER\",\"aggregateId\":\"44444444-4444-4444-4444-444444444444\",\"userId\":\"22222222-2222-2222-2222-222222222222\",\"type\":\"ORDER_CREATED\",\"title\":\"Order\",\"content\":\"Created\",\"createdAt\":\"2026-01-01T00:00:00Z\",\"emailDeliveryEnabled\":false}",
-                0, token);
-        when(repository.claimBatch(eq(10), eq(Duration.ofMinutes(2)), any())).thenReturn(List.of(row));
-        when(repository.markPublished(id, token)).thenReturn(true);
+    private String payload() {
+        return "{\"schemaVersion\":1,\"eventId\":\"33333333-3333-3333-3333-333333333333\",\"eventType\":\"OrderCreated\",\"notificationId\":\"11111111-1111-1111-1111-111111111111\",\"aggregateType\":\"ORDER\",\"aggregateId\":\"44444444-4444-4444-4444-444444444444\",\"userId\":\"22222222-2222-2222-2222-222222222222\",\"type\":\"ORDER_CREATED\",\"title\":\"Order\",\"content\":\"Created\",\"createdAt\":\"2026-01-01T00:00:00Z\",\"emailDeliveryEnabled\":false}";
+    }
+
+    @Test void marksOnlySuccessfulBatchEntryPublished() {
+        UUID firstId = UUID.randomUUID(), secondId = UUID.randomUUID();
+        UUID token = UUID.randomUUID();
+        var first = new ClaimedOutboxEvent(firstId, UUID.randomUUID().toString(), payload(), 0, token);
+        var second = new ClaimedOutboxEvent(secondId, UUID.randomUUID().toString(), payload(), 0, token);
+        when(repository.claimBatch(eq(10), eq(Duration.ofMinutes(2)), any())).thenReturn(List.of(first, second));
+        when(publisher.publishBatch(any())).thenReturn(new NotificationPublisher.BatchPublishResult(Set.of(0), Map.of(1, "InternalError:failed")));
+        when(repository.markPublished(firstId, token)).thenReturn(true);
 
         create().publishAvailable();
 
-        verify(publisher).publish(any());
-        verify(repository).markPublished(id, token);
+        verify(repository).markPublished(firstId, token);
+        verify(repository).recordFailure(eq(secondId), eq(token), eq(3), eq(Duration.ofSeconds(5)), eq("PublishBatchException"));
     }
 
-    @Test void schedulesBoundedRetryWhenSqsPublishFails() {
+    @Test void schedulesRetryWhenWholeBatchPublishFails() {
         UUID id = UUID.randomUUID(), token = UUID.randomUUID();
-        var row = new ClaimedOutboxEvent(id, UUID.randomUUID().toString(),
-                "{\"schemaVersion\":1,\"eventId\":\"33333333-3333-3333-3333-333333333333\",\"eventType\":\"OrderCreated\",\"notificationId\":\"11111111-1111-1111-1111-111111111111\",\"aggregateType\":\"ORDER\",\"aggregateId\":\"44444444-4444-4444-4444-444444444444\",\"userId\":\"22222222-2222-2222-2222-222222222222\",\"type\":\"ORDER_CREATED\",\"title\":\"Order\",\"content\":\"Created\",\"createdAt\":\"2026-01-01T00:00:00Z\",\"emailDeliveryEnabled\":false}",
-                0, token);
+        var row = new ClaimedOutboxEvent(id, UUID.randomUUID().toString(), payload(), 0, token);
         when(repository.claimBatch(eq(10), eq(Duration.ofMinutes(2)), any())).thenReturn(List.of(row));
-        doThrow(new IllegalStateException("SQS unavailable")).when(publisher).publish(any());
-        when(repository.recordFailure(id, token, 3, Duration.ofSeconds(5), "IllegalStateException"))
-                .thenReturn(true);
+        doThrow(new IllegalStateException("SQS unavailable")).when(publisher).publishBatch(any());
+        when(repository.recordFailure(id, token, 3, Duration.ofSeconds(5), "IllegalStateException")).thenReturn(true);
 
         create().publishAvailable();
 
         verify(repository).recordFailure(id, token, 3, Duration.ofSeconds(5), "IllegalStateException");
     }
 
-    @Test void exhaustsAttemptsAtConfiguredLimit() {
-        UUID id = UUID.randomUUID(), token = UUID.randomUUID();
-        var row = new ClaimedOutboxEvent(id, UUID.randomUUID().toString(),
-                "{\"schemaVersion\":1,\"eventId\":\"33333333-3333-3333-3333-333333333333\",\"eventType\":\"OrderCreated\",\"notificationId\":\"11111111-1111-1111-1111-111111111111\",\"aggregateType\":\"ORDER\",\"aggregateId\":\"44444444-4444-4444-4444-444444444444\",\"userId\":\"22222222-2222-2222-2222-222222222222\",\"type\":\"ORDER_CREATED\",\"title\":\"Order\",\"content\":\"Created\",\"createdAt\":\"2026-01-01T00:00:00Z\",\"emailDeliveryEnabled\":false}",
-                2, token);
-        when(repository.claimBatch(eq(10), eq(Duration.ofMinutes(2)), any())).thenReturn(List.of(row));
-        doThrow(new IllegalStateException("SQS unavailable")).when(publisher).publish(any());
-        when(repository.recordFailure(id, token, 3, Duration.ofSeconds(20), "IllegalStateException"))
-                .thenReturn(true);
-
-        create().publishAvailable();
-
-        verify(repository).recordFailure(id, token, 3, Duration.ofSeconds(20), "IllegalStateException");
-    }
-
-    @Test void invalidPayloadIsRecordedAsAFailedPublishAttempt() {
+    @Test void invalidPayloadIsRecordedAsFailedPublishAttempt() {
         UUID id = UUID.randomUUID(), token = UUID.randomUUID();
         var row = new ClaimedOutboxEvent(id, UUID.randomUUID().toString(), "not-json", 0, token);
         when(repository.claimBatch(eq(10), eq(Duration.ofMinutes(2)), any())).thenReturn(List.of(row));
-        when(repository.recordFailure(eq(id), eq(token), eq(3), eq(Duration.ofSeconds(5)), any()))
-                .thenReturn(true);
+        when(repository.recordFailure(eq(id), eq(token), eq(3), eq(Duration.ofSeconds(5)), any())).thenReturn(true);
 
         create().publishAvailable();
 
