@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -182,7 +183,7 @@ public class VoucherService {
         if (updated != 1) throw new AppException(ErrorCode.VOUCHER_OUT_OF_STOCK);
     }
 
-    @Transactional
+    @Transactional // giữ trước lượt sử dụng voucher khi checkout
     public void reserveRedemption(UUID voucherId, UUID userId, UUID checkoutId) {
         int inserted = jdbcClient.sql("""
                 INSERT INTO voucher_redemptions (voucher_id, user_id, checkout_id)
@@ -193,13 +194,13 @@ public class VoucherService {
         if (inserted != 1) throw new AppException(ErrorCode.VOUCHER_ALREADY_USED);
     }
 
-    @Transactional
+    @Transactional // hủy giữ trước
     public void releaseRedemption(UUID checkoutId) {
         jdbcClient.sql("DELETE FROM voucher_redemptions WHERE checkout_id = :checkoutId")
                 .param("checkoutId", checkoutId).update();
     }
 
-    @Transactional
+    @Transactional // xác nhận sử dụng
     public void finalizeReservation(UUID voucherId) {
         if (voucherRepository.finalizeReservation(voucherId) != 1) {
             throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
@@ -216,6 +217,26 @@ public class VoucherService {
     @Transactional
     public void restoreConsumed(UUID voucherId) {
         voucherRepository.restoreOne(voucherId);
+    }
+
+    @Transactional
+    public void reserveRedemptions(Collection<UUID> voucherIds, UUID userId, UUID checkoutId) {
+        for (UUID voucherId : voucherIds) reserveRedemption(voucherId, userId, checkoutId);
+    }
+
+    @Transactional
+    public void finalizeReservations(Collection<UUID> voucherIds) {
+        for (UUID voucherId : voucherIds) finalizeReservation(voucherId);
+    }
+
+    @Transactional
+    public void releaseReservations(Collection<UUID> voucherIds) {
+        for (UUID voucherId : voucherIds) releaseReservation(voucherId);
+    }
+
+    @Transactional
+    public void restoreConsumedVouchers(Collection<UUID> voucherIds) {
+        for (UUID voucherId : voucherIds) restoreConsumed(voucherId);
     }
 
     public BigDecimal calculateDiscount(Voucher voucher, BigDecimal eligibleAmount) {

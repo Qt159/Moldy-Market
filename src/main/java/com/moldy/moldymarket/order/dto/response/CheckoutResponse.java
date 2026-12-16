@@ -18,5 +18,15 @@ public record CheckoutResponse(
         Instant expiredAt,
         List<OrderSummaryResponse> orders,
         CheckoutGroupStatus status,
-        PaymentResponse paymentResponse)
-{}
+        PaymentResponse paymentResponse,
+        AppliedVoucher platformVoucher,
+        AppliedVoucher storeVoucher) {
+
+    // Thông tin snapshot voucher đã áp dụng vào checkout
+    public record AppliedVoucher(
+            String code,
+            UUID voucherId,
+            String issuer,
+            BigDecimal discountAmount) {
+    }
+}

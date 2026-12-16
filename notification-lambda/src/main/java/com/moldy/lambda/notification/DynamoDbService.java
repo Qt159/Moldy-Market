@@ -7,6 +7,7 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -32,6 +33,40 @@ public class DynamoDbService {
             throw new IllegalArgumentException("DynamoDB table name is required");
         }
         this.tableName = tableName;
+    }
+
+    /** Creates the notification once per eventId. Duplicate events are acknowledged. */
+    public boolean saveNotificationIfAbsent(NotificationEvent event) {
+        String pk = "USER#" + event.userId();
+        String sk = "NOTIFICATION#" + event.createdAt() + "#" + event.notificationId();
+        Map<String, AttributeValue> item = new HashMap<>();
+        item.put("PK", AttributeValue.fromS(pk));
+        item.put("SK", AttributeValue.fromS(sk));
+        item.put("eventId", AttributeValue.fromS(event.eventId()));
+        item.put("notificationId", AttributeValue.fromS(event.notificationId()));
+        item.put("userId", AttributeValue.fromS(event.userId()));
+        item.put("type", AttributeValue.fromS(event.type().name()));
+        item.put("title", AttributeValue.fromS(event.title()));
+        item.put("content", AttributeValue.fromS(event.content()));
+        item.put("isRead", AttributeValue.fromBool(false));
+        item.put("createdAt", AttributeValue.fromS(event.createdAt().toString()));
+        item.put("expiresAt", AttributeValue.fromN(String.valueOf(
+                Instant.now().plus(TTL_DAYS, ChronoUnit.DAYS).getEpochSecond())));
+        if (event.referenceType() != null) item.put("referenceType", AttributeValue.fromS(event.referenceType()));
+        if (event.referenceId() != null) item.put("referenceId", AttributeValue.fromS(event.referenceId()));
+
+        try {
+            client.putItem(PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(item)
+                    .conditionExpression("attribute_not_exists(PK) AND attribute_not_exists(SK)")
+                    .build());
+            return true;
+        } catch (ConditionalCheckFailedException e) {
+            return false;
+        } catch (DynamoDbException e) {
+            throw new RetryableException("Cannot save notification: " + event.notificationId(), e);
+        }
     }
 
     /** Claim one channel delivery so an SQS retry does not resend completed work. */
