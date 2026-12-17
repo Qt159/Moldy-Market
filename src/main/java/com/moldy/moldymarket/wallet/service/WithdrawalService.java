@@ -250,10 +250,7 @@ public class WithdrawalService {
         Withdrawal withdrawal = withdrawalRepository.findByIdForUpdate(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
         requireStatus(withdrawal, WithdrawalStatus.PROCESSING);
-        Withdrawal done = doComplete(withdrawal);
-        transferEvidenceService.record(EvidenceKind.WITHDRAWAL, TransferEvidenceService.REF_WITHDRAWAL,
-                String.valueOf(done.getId()), proofIds, withdrawal.getTransferNote(), adminId);
-        return withdrawalMapper.toWithdrawalResponse(done).withProof(proofMedia(done));
+        return withdrawalMapper.toWithdrawalResponse(doComplete(withdrawal));
     }
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(timeout = 30)

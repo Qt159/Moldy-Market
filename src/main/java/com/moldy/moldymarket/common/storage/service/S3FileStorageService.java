@@ -13,10 +13,7 @@ import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.enums.FileStatus;
 import com.moldy.moldymarket.common.storage.mapper.StoredFileMapper;
 import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
-import com.moldy.moldymarket.common.storage.service.FileStorageService;
-import com.moldy.moldymarket.common.storage.service.FileAuthorizationService;
 import com.moldy.moldymarket.common.storage.service.FileContentValidator.InvalidFileContentException;
-import com.moldy.moldymarket.common.storage.service.StoredFileStateService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -71,12 +68,14 @@ public class S3FileStorageService implements FileStorageService {
             FilePurpose.PRODUCT_IMAGE,
             FilePurpose.DISPUTE_EVIDENCE,
             FilePurpose.APPRAISAL_EVIDENCE,
-            FilePurpose.APPRAISAL_REPORT);
+            FilePurpose.APPRAISAL_REPORT,
+            FilePurpose.TRANSFER_EVIDENCE);
 
     private static final Set<FilePurpose> PDF_PURPOSES = Set.of(
             FilePurpose.ORDER_DOCUMENT,
             FilePurpose.APPRAISAL_EVIDENCE,
-            FilePurpose.APPRAISAL_REPORT);
+            FilePurpose.APPRAISAL_REPORT,
+            FilePurpose.TRANSFER_EVIDENCE);
 
     private final S3Client s3Client;
     private final S3Presigner s3Presigner;
@@ -439,6 +438,11 @@ public class S3FileStorageService implements FileStorageService {
         boolean isImage = contentType.startsWith("image/");
         boolean isVideo = contentType.startsWith("video/");
         boolean isPdf = "application/pdf".equals(contentType);
+
+        if(request.getPurpose() == FilePurpose.TRANSFER_EVIDENCE && !isImage && !isPdf){
+            throw new AppException(ErrorCode.INVALID_REQUEST,
+                    "Transfer evidence must be an image or PDF");
+        }
 
         if (IMAGE_ONLY_PURPOSES.contains(request.getPurpose()) && !isImage) {
             throw new AppException(ErrorCode.INVALID_REQUEST, "This file purpose only accepts images");
