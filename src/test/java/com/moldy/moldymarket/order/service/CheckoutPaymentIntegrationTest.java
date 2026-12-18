@@ -520,9 +520,19 @@ class CheckoutPaymentIntegrationTest {
     }
 
     private CheckoutResponse create(PaymentMethod method, List<UUID> ids, String voucherCode) {
-        var result=checkoutService.createCheckoutGroup(new CheckoutGroupRequest(ids.stream()
-                .map(id->new OrderItemRequest(id,null)).toList(),"Checkout test","0901234567","Test address",method,null,voucherCode));
-        checkoutIds.add(result.id()); return result;
+        var result = checkoutService.createCheckoutGroup(new CheckoutGroupRequest(
+                ids.stream().map(id -> new OrderItemRequest(id, null)).toList(),
+                "Checkout test",
+                "0901234567",
+                "Test address",
+                method,
+                null,
+                voucherCode,
+                null
+        ));
+
+        checkoutIds.add(result.id());
+        return result;
     }
     private User user() {
         var user=new User(); user.setEmail("checkout-"+UUID.randomUUID()+"@test.invalid");

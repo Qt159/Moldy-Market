@@ -33,7 +33,7 @@ public class OrderFunds {
     private BigDecimal sellerPayoutAmount;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
+    @Column(nullable = false, length = 30)
     private State state;
 
     @Column(nullable = false)

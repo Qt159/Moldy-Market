@@ -2,21 +2,28 @@ package com.moldy.moldymarket.order.service;
 
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
+import com.moldy.moldymarket.order.dto.response.AdminSettlementDetailResponse;
 import com.moldy.moldymarket.order.dto.response.AdminSettlementResponse;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.entity.OrderFunds.State;
 import com.moldy.moldymarket.order.enums.OrderStatus;
+import com.moldy.moldymarket.order.event.SellerSettlementCompletedEvent;
 import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.order.repository.OrderRepository;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.repository.UserRepository;
+import com.moldy.moldymarket.wallet.dto.response.TransferEvidenceResponse;
+import com.moldy.moldymarket.wallet.enums.EvidenceKind;
 import com.moldy.moldymarket.wallet.repository.EscrowHoldRepository;
+import com.moldy.moldymarket.wallet.service.TransferEvidenceService;
 import com.moldy.moldymarket.wallet.service.WalletService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -36,6 +43,8 @@ public class OrderFundsService {
     private final EscrowHoldRepository escrowHoldRepository;
     private final WalletService walletService;
     private final UserRepository userRepository;
+    private final TransferEvidenceService transferEvidenceService;
+    private final ApplicationEventPublisher eventPublisher;
     private final FileStorageService fileStorageService;
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -99,39 +108,72 @@ public class OrderFundsService {
     @Transactional
     public void completeBankTransfer(
             UUID orderId,
-            UUID evidenceFileId,
+            List<UUID> evidenceFileIds,
+            String note,
             UUID adminId
-    ){
-        if (evidenceFileId == null || adminId == null) {
+    ) {
+        if (orderId == null || adminId == null
+                || evidenceFileIds == null
+                || evidenceFileIds.isEmpty()
+                || evidenceFileIds.size() > 5) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
-        lockOrder(orderId);
 
+        // 1. Lock order to prevent concurrent settlement operations.
+        Order order = lockOrder(orderId);
+
+        // 2. Lock funds to prevent completing the same settlement twice.
         OrderFunds funds = fundsRepository.findByOrderIdForUpdate(orderId)
                 .orElseThrow(() ->
                         new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED)
                 );
 
+        // 3. Only pending bank transfers can be completed.
         if (!funds.isPendingBankTransfer()) {
             throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
         }
-        // Locks StoredFile rows and validates owner, purpose, AVAILABLE status,
-        // uniqueness and that the file has not already been linked.
+
+        // 4. Validate and link every evidence file.
         fileStorageService.validateAndLinkFiles(
-                List.of(evidenceFileId),
+                evidenceFileIds,
                 adminId,
                 FilePurpose.TRANSFER_EVIDENCE
         );
 
-        funds.completeBankTransfer(evidenceFileId, Instant.now());
+        Instant now = Instant.now();
+
+        // 5. Change the settlement state.
+        // Keep the first file ID as a temporary fallback.
+        funds.completeBankTransfer(evidenceFileIds.get(0), now);
         fundsRepository.save(funds);
 
-        // Deliberately no walletService.creditSellerPayout() here.
+        // 6. Record the complete evidence collection.
+        transferEvidenceService.record(
+                EvidenceKind.SELLER_SETTLEMENT,
+                TransferEvidenceService.REF_SELLER_PAYOUT,
+                orderId.toString(),
+                evidenceFileIds,
+                note,
+                adminId
+        );
+
+        // 7. Notify the seller through the existing notification pipeline.
+        eventPublisher.publishEvent(
+                new SellerSettlementCompletedEvent(
+                        order.getId(),
+                        order.getSellerId(),
+                        order.getOrderCode(),
+                        funds.getSellerPayoutAmount()
+                )
+        );
+
+        // Deliberately do not credit the seller wallet here.
         log.info(
-                "Seller bank transfer marked complete. orderId={}, adminId={}, evidenceFileId={}",
+                "Seller bank settlement completed. orderId={}, sellerId={}, adminId={}, evidenceCount={}",
                 orderId,
+                order.getSellerId(),
                 adminId,
-                evidenceFileId
+                evidenceFileIds.size()
         );
     }
 
@@ -152,7 +194,7 @@ public class OrderFundsService {
     }
 
     @Transactional(readOnly = true)
-    public Page<AdminSettlementResponse> getPendingBankSettlements(
+    public PagedResponse<AdminSettlementResponse> getPendingBankSettlements(
             Pageable pageable
     ){
         var page = fundsRepository.findAllByStateOrderBySettlementRequestedAtAsc(
@@ -160,21 +202,29 @@ public class OrderFundsService {
                 pageable
         );
 
-        return page.map(funds -> {
-            Order order = orderRepository.findById(funds.getOrderId())
-                    .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_EXISTED));
+        return PagedResponse.of(
+                page,
+                page.getContent().stream()
+                        .map(funds -> {
+                            Order order = orderRepository.findById(funds.getOrderId())
+                                    .orElseThrow(() ->
+                                            new AppException(ErrorCode.ORDER_NOT_EXISTED)
+                                    );
 
-            return AdminSettlementResponse.from(
-                    funds,
-                    order.getOrderCode(),
-                    order.getSellerId(),
-                    order.getReturnDeadline()
-            );
-        });
+                            return AdminSettlementResponse.from(
+                                    funds,
+                                    order.getOrderCode(),
+                                    order.getSellerId(),
+                                    order.getReturnDeadline()
+                            );
+                        })
+                        .toList(),
+                pageable
+        );
     }
 
     @Transactional(readOnly = true)
-    public AdminSettlementResponse getSettlement(UUID orderId) {
+    public AdminSettlementDetailResponse getSettlement(UUID orderId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_EXISTED));
 
@@ -183,12 +233,21 @@ public class OrderFundsService {
                         new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED)
                 );
 
-        return AdminSettlementResponse.from(
+        AdminSettlementResponse settlement = AdminSettlementResponse.from(
                 funds,
                 order.getOrderCode(),
                 order.getSellerId(),
                 order.getReturnDeadline()
         );
+
+        TransferEvidenceResponse evidence = transferEvidenceService
+                .findForAdmin(
+                        TransferEvidenceService.REF_SELLER_PAYOUT,
+                        orderId.toString()
+                )
+                .orElse(null);
+
+        return new AdminSettlementDetailResponse(settlement, evidence);
     }
 
     private boolean hasBankAccount(User seller){

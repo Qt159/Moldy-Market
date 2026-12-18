@@ -1,6 +1,5 @@
 package com.moldy.moldymarket.order.repository;
 
-import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.entity.OrderFunds.State;
 import com.moldy.moldymarket.order.enums.OrderStatus;

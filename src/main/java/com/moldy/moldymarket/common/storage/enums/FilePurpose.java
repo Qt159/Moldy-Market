@@ -8,6 +8,5 @@ public enum FilePurpose {
     DISPUTE_EVIDENCE,
     USER_AVATAR,
     ORDER_DOCUMENT,
-    WITHDRAWAL_PROOF,
     TRANSFER_EVIDENCE
 }

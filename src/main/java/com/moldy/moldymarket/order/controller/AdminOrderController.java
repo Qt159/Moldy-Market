@@ -3,6 +3,7 @@ package com.moldy.moldymarket.order.controller;
 import com.moldy.moldymarket.common.response.ApiResponse;
 import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.config.CurrentUser;
+import com.moldy.moldymarket.order.dto.response.AdminSettlementDetailResponse;
 import com.moldy.moldymarket.order.dto.request.CompleteBankTransferRequest;
 import com.moldy.moldymarket.order.dto.response.AdminOrderDetailResponse;
 import com.moldy.moldymarket.order.dto.response.AdminOrderSummaryResponse;
@@ -44,7 +45,7 @@ public class AdminOrderController {
 
     //admin queue: only settlements that need manual bank transfer
     @GetMapping("/settlements/pending")
-    public ApiResponse<Page<AdminSettlementResponse>> getPendingSettlements(
+    public ApiResponse<PagedResponse<AdminSettlementResponse>> getPendingSettlements(
             Pageable pageable
     ) {
         return ApiResponse.success(
@@ -68,10 +69,20 @@ public class AdminOrderController {
 
         orderFundsService.completeBankTransfer(
                 orderId,
-                request.evidenceFileId(),
+                request.fileIds(),
+                request.note(),
                 adminId
         );
 
         return ApiResponse.success(null);
+    }
+
+    @GetMapping("/{orderId}/settlement")
+    public ApiResponse<AdminSettlementDetailResponse> getSettlement(
+            @PathVariable UUID orderId
+    ) {
+        return ApiResponse.success(
+                orderFundsService.getSettlement(orderId)
+        );
     }
 }

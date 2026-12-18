@@ -50,7 +50,6 @@ public class WithdrawalService {
     PayoutService payoutService;
     ApplicationEventPublisher events;
     CurrentUser currentUser;
-    TransferEvidenceService transferEvidenceService;
 
 
     @Transactional(timeout = 30)

@@ -321,7 +321,7 @@ class CheckoutGroupServiceTest {
         CheckoutGroupRequest request = new CheckoutGroupRequest(
                 List.of(new OrderItemRequest(productId, 1)),
                 "Nguyen Van A", "0901234567", "123 Le Loi",
-                PaymentMethod.ONLINE_BANKING, null, "SAVE10"
+                PaymentMethod.ONLINE_BANKING, null, "SAVE10", null
         );
 
         CheckoutResponse response = checkoutGroupService.createCheckoutGroup(request);
@@ -365,7 +365,7 @@ class CheckoutGroupServiceTest {
         CheckoutGroupRequest request = new CheckoutGroupRequest(
                 List.of(new OrderItemRequest(productId, 1)),
                 "Nguyen Van A", "0901234567", "123 Le Loi",
-                PaymentMethod.COD, null, "SHOP50K"
+                PaymentMethod.COD, null, "SHOP50K", null
         );
 
         CheckoutResponse response = checkoutGroupService.createCheckoutGroup(request);
@@ -399,7 +399,7 @@ class CheckoutGroupServiceTest {
         CheckoutGroupRequest request = new CheckoutGroupRequest(
                 List.of(new OrderItemRequest(productId, 1)),
                 "Nguyen Van A", "0901234567", "123 Le Loi",
-                PaymentMethod.COD, null, "OTHERSHOP"
+                PaymentMethod.COD, null, "OTHERSHOP", null
         );
 
         assertThatThrownBy(() -> checkoutGroupService.createCheckoutGroup(request))
@@ -440,7 +440,7 @@ class CheckoutGroupServiceTest {
         CheckoutGroupRequest request = new CheckoutGroupRequest(
                 List.of(new OrderItemRequest(productId, 1)),
                 "Nguyen Van A", "0901234567", "123 Le Loi",
-                PaymentMethod.COD, null, null
+                PaymentMethod.COD, null, null, null
         );
 
         CheckoutResponse response = checkoutGroupService.createCheckoutGroup(request);
@@ -481,7 +481,7 @@ class CheckoutGroupServiceTest {
         CheckoutGroupRequest request = new CheckoutGroupRequest(
                 List.of(new OrderItemRequest(productId, 1)),
                 "Nguyen Van A", "0901234567", "123 Le Loi",
-                PaymentMethod.COD, null, "SAVE10"
+                PaymentMethod.COD, null, "SAVE10", null
         );
 
         assertThatThrownBy(() -> checkoutGroupService.createCheckoutGroup(request))

@@ -51,21 +51,32 @@ public class TransferEvidenceService {
         if(evidenceRepository.existsByReferenceTypeAndReferenceId(refType, refId)){
             throw new AppException(ErrorCode.EVIDENCE_ALREADY_SUBMITTED);
         }
-        fileStorageService.validateAndLinkFiles(ids, adminId, FilePurpose.WITHDRAWAL_PROOF);
+        fileStorageService.validateAndLinkFiles(ids, adminId, FilePurpose.TRANSFER_EVIDENCE);
         return record(kind, refType, refId, ids, note, adminId);
     }
 
     @Transactional
     public TransferEvidence record(EvidenceKind kind, String refType, String refId,
                                    List<UUID> fileIds, String note, UUID adminId) {
+        List<UUID> ids = normalize(fileIds);
+
+        if (kind == null || refType == null || refType.isBlank()
+                || refId == null || refId.isBlank() || adminId == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        if(evidenceRepository.existsByReferenceTypeAndReferenceId(refType, refId)){
+            throw new AppException(ErrorCode.EVIDENCE_ALREADY_SUBMITTED);
+        }
+
         TransferEvidence e = new TransferEvidence();
         e.setKind(kind);
         e.setReferenceType(refType);
         e.setReferenceId(refId);
-        String trimmed = note == null ? null : note.trim();
-        e.setNote(trimmed == null || trimmed.isEmpty() ? null : trimmed);
+        String trimmedNote = note == null ? null : note.trim();
+        e.setNote(trimmedNote == null || trimmedNote.isEmpty() ? null : trimmedNote);
         e.setSubmittedBy(adminId);
-        e.setFileIds(new ArrayList<>(fileIds));
+        e.setFileIds(new ArrayList<>(ids));
         try {
             return evidenceRepository.saveAndFlush(e);
         } catch (DataIntegrityViolationException ex) {
