@@ -96,17 +96,22 @@ public class AppraisalAssignmentService {
     public AppraisalAssignmentResponse selectAppraiser(UUID requestId, UUID sellerId, SelectAppraiserDto dto) {
         AppraisalRequest request = findRequestForUpdate(requestId);
 
-        validateRequestOwner(request, sellerId);
+        // Use isSellerSide so store staff with APPRAISAL_REQUEST_CREATE permission can also select.
+        if (!requestService.isSellerSide(request, sellerId)) {
+            throw new AppException(ErrorCode.STORE_ACCESS_DENIED,
+                    "You are not authorised to select an appraiser for this request");
+        }
         validateRequestOpen(request);
 
         AppraiserApplication application = applicationRepository
                 .findById(dto.applicationId())
-                .orElseThrow(() -> new RuntimeException("Appraiser application not found"));
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
+                        "Appraiser application not found"));
 
         validateApplication(application, requestId);
 
         if (application.getStatus() != AppraiserApplicationStatus.PENDING) {
-            throw new RuntimeException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Application is no longer available");
         }
 
@@ -119,7 +124,12 @@ public class AppraisalAssignmentService {
                 AppraisalSourceType.APPRAISER_APPLICATION,
                 application.getProposedFee());
 
-        return createAssignment(request, assignment, application, sellerId);
+        AppraisalAssignmentResponse response = createAssignment(request, assignment, application, sellerId);
+
+        // Reject all other pending applications for this request now that one has been chosen.
+        rejectRemainingApplications(requestId, application.getId());
+
+        return response;
     }
 
   
@@ -132,12 +142,12 @@ public class AppraisalAssignmentService {
         validateRequestOpen(request);
 
         if (!invitation.getAppraiserId().equals(appraiserId)) {
-            throw new RuntimeException(
+            throw new AppException(ErrorCode.FORBIDDEN,
                     "You are not authorized to accept this invitation");
         }
 
         if (assignmentRepository.existsByAppraisalRequestId(request.getId())) {
-            throw new RuntimeException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "An assignment already exists for this request");
         }
 
@@ -162,7 +172,7 @@ public class AppraisalAssignmentService {
             throw new AccessDeniedException("The appraiser cannot appraise this listing");
         }
         if (assignmentRepository.existsByAppraisalRequestId(request.getId())) {
-            throw new RuntimeException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "An assignment already exists for this request");
         }
         boolean directClaim = assignment.getSourceType() == AppraisalSourceType.DIRECT_CLAIM;
@@ -208,11 +218,12 @@ public class AppraisalAssignmentService {
             application.accept();
         }
 
-        if (request.getSellerId().equals(actorId)) {
-            events.publishEvent(new AppraisalAssignedEvent(
-                    savedAssignment.getId(), request.getId(), request.getSellerId(),
-                    savedAssignment.getAppraiserId(), actorId));
-        }
+        // Always publish the assignment event for both Workflow A (Seller Invitation accepted by
+        // Appraiser) and Workflow B (Seller/store-staff selects from applications).
+        // The actorId is passed through so listeners can distinguish who triggered the assignment.
+        events.publishEvent(new AppraisalAssignedEvent(
+                savedAssignment.getId(), request.getId(), request.getSellerId(),
+                savedAssignment.getAppraiserId(), actorId));
 
         return enrichSingle(savedAssignment);
     }
@@ -264,7 +275,8 @@ public class AppraisalAssignmentService {
     public AppraisalAssignmentResponse cancel(
                         UUID assignmentId, UUID userId) {
         AppraisalAssignment assignment = assignmentRepository.findByIdForUpdate(assignmentId)
-                .orElseThrow(() -> new RuntimeException("Appraisal assignment not found"));
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
+                        "Appraisal assignment not found"));
 
         validateParticipant(assignment, userId);
 
@@ -281,26 +293,26 @@ public class AppraisalAssignmentService {
 
     private AppraisalRequest findRequestForUpdate(UUID requestId) {
         return requestRepository.findByIdForUpdate(requestId)
-                .orElseThrow(() -> new RuntimeException(
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
                         "Appraisal request not found"));
     }
 
     private AppraisalRequest findRequestById(UUID requestId) {
         return requestRepository.findById(requestId)
-                .orElseThrow(() -> new RuntimeException(
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
                         "Appraisal request not found"));
     }
 
     private AppraisalAssignment findAssignmentById(UUID assignmentId) {
         return assignmentRepository.findById(assignmentId)
-                .orElseThrow(() -> new RuntimeException(
+                .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
                         "Appraisal assignment not found"));
     }
 
     private void validateRequestOwner(
             AppraisalRequest request, UUID sellerId) {
         if (!request.isSeller(sellerId)) {
-            throw new RuntimeException(
+            throw new AppException(ErrorCode.STORE_ACCESS_DENIED,
                     "You are not the owner of this appraisal request");
         }
     }
@@ -308,7 +320,7 @@ public class AppraisalAssignmentService {
     private void validateRequestOpen(AppraisalRequest request) {
         if (request.getStatus() != AppraisalRequestStatus.OPEN
                 || (request.getDeadline() != null && !request.getDeadline().isAfter(Instant.now()))) {
-            throw new RuntimeException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Appraisal request is no longer open");
         }
     }
@@ -316,7 +328,7 @@ public class AppraisalAssignmentService {
     private void validateApplication(
             AppraiserApplication application, UUID requestId) {
         if (!application.getAppraisalRequestId().equals(requestId)) {
-            throw new RuntimeException(
+            throw new AppException(ErrorCode.DATA_CONFLICT,
                     "Application does not belong to this request");
         }
     }
@@ -334,8 +346,23 @@ public class AppraisalAssignmentService {
     private void validateAppraiserOwner(
             AppraisalAssignment assignment, UUID appraiserId) {
         if (!assignment.getAppraiserId().equals(appraiserId)) {
-            throw new RuntimeException(
+            throw new AppException(ErrorCode.FORBIDDEN,
                     "You are not the assigned appraiser");
+        }
+    }
+
+    /**
+     * After a Seller selects one application, marks all other PENDING applications
+     * for the same request as REJECTED so applicants receive accurate status.
+     * The accepted application is excluded by its ID.
+     */
+    private void rejectRemainingApplications(UUID requestId, UUID acceptedApplicationId) {
+        List<AppraiserApplication> pending = applicationRepository
+                .findAllByAppraisalRequestIdAndStatus(requestId, AppraiserApplicationStatus.PENDING);
+        for (AppraiserApplication app : pending) {
+            if (!app.getId().equals(acceptedApplicationId)) {
+                app.reject();
+            }
         }
     }
 

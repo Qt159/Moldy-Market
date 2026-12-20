@@ -30,6 +30,7 @@ import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.product.repository.ProductRepository;
 import com.moldy.moldymarket.store.service.SellerAvailabilityGuard;
 import com.moldy.moldymarket.store.service.StoreAccessGuard;
+import com.moldy.moldymarket.appraisal.assignment.repository.AppraisalAssignmentRepository;
 import com.moldy.moldymarket.voucher.model.Voucher;
 import com.moldy.moldymarket.voucher.model.VoucherIssuer;
 import com.moldy.moldymarket.voucher.service.VoucherService;
@@ -66,6 +67,7 @@ public class CheckoutGroupService {
     VoucherService voucherService;
     OfferRepository offerRepository;
     CheckoutVoucherRepository checkoutVoucherRepository;
+    AppraisalAssignmentRepository appraisalAssignmentRepository;
 
     @Transactional
     public CheckoutResponse createCheckoutGroup(CheckoutGroupRequest request){
@@ -126,6 +128,14 @@ public class CheckoutGroupService {
             if (isSeller || isStoreMember) {
                 throw new AppException(ErrorCode.CHECKOUT_OWN_PRODUCT);
             }
+        }
+
+        // Business rule: Appraisers cannot purchase products they have appraised.
+        // appraisalAssignmentRepository.appraiserId stores the user's ID (not the Appraiser profile ID).
+        // A single batch query covers all requested products — no N+1.
+        Set<UUID> productIds = products.stream().map(Product::getId).collect(Collectors.toSet());
+        if (appraisalAssignmentRepository.existsActiveAppraisalForProducts(user.getId(), productIds)) {
+            throw new AppException(ErrorCode.APPRAISER_CANNOT_BUY_APPRAISED_PRODUCT);
         }
 
         Map<OrderGroupKey, List<Product>> groupedProducts = products.stream()

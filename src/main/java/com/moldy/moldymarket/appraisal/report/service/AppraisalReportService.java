@@ -14,6 +14,7 @@ import com.moldy.moldymarket.appraisal.request.entity.AppraisalRequest;
 import com.moldy.moldymarket.appraisal.request.repository.AppraisalRequestRepository;
 import com.moldy.moldymarket.appraisal.request.service.AppraisalRequestService;
 import com.moldy.moldymarket.appraiser.repository.AppraiserRepository;
+import com.moldy.moldymarket.commission.service.AppraiserCommissionService;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
@@ -47,6 +48,7 @@ public class AppraisalReportService {
     private final ProductRepository productRepository;
     private final AppraisalRequestService requestService;
     private final AppraiserRepository appraiserRepository;
+    private final AppraiserCommissionService commissionService;
 
     
     @Transactional
@@ -136,13 +138,24 @@ public class AppraisalReportService {
 
         AppraisalRequest request = findRequestForUpdate(assignment);
         Product listing = findPendingListing(request);
+
+        // Fetch appraiser profile once — used for both listing publishing and counter update.
+        var appraiser = appraiserRepository.findByUserIdForUpdate(report.getAppraiserId())
+                .orElseThrow(() -> new AppException(ErrorCode.APPRAISER_NOT_FOUND));
+
         if (listing != null) {
             if (!requestRepository.canAppraise(request.getId(), report.getAppraiserId())) {
                 throw new AppException(ErrorCode.DATA_CONFLICT, "The appraiser is no longer eligible for this listing");
             }
-            UUID profileId = appraiserRepository.findByUserId(report.getAppraiserId())
-                    .orElseThrow(() -> new AppException(ErrorCode.APPRAISER_NOT_FOUND)).getId();
-            listing.publishAfterAppraisal(report.getAssessedValue(), profileId);
+            listing.publishAfterAppraisal(report.getAssessedValue(), appraiser.getId());
+        }
+
+        // Increment completed appraisals counter.
+        appraiser.recordCompletedAppraisal();
+
+        // Create commission record when a service fee was agreed (direct-claim = 0, skip).
+        if (assignment.getAgreedFee().compareTo(BigDecimal.ZERO) > 0) {
+            commissionService.createCommission(assignment.getId());
         }
 
         request.complete();

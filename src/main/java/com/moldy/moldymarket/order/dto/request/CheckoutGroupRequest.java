@@ -32,4 +32,13 @@ public record CheckoutGroupRequest(
             String shippingAddress, PaymentMethod method, String note) {
         this(orderItems, receiverName, phoneNumber, shippingAddress, method, note, null, null);
     }
+
+    // dùng store voucher, không có platform voucher
+    public CheckoutGroupRequest(
+            List<OrderItemRequest> orderItems, String receiverName, String phoneNumber,
+            String shippingAddress, PaymentMethod method, String platformVoucherCode,
+            String storeVoucherCode) {
+        this(orderItems, receiverName, phoneNumber, shippingAddress, method, null,
+                platformVoucherCode, storeVoucherCode);
+    }
 }
