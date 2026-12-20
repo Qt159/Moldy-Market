@@ -267,6 +267,38 @@ class OrderLifecycleTest {
         assertThatThrownBy(()->service.cancelOrderFromBuyer(orderId)).isInstanceOf(RuntimeException.class);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
     }
+    @Test void adminCanCancelAndRefundPaidOnlineOrderStuckInShipping() {
+        UUID adminId = UUID.randomUUID();
+        user.setId(adminId);
+        checkout.setStatus(CheckoutGroupStatus.PAID);
+        payment.setMethod(PaymentMethod.ONLINE_BANKING);
+        payment.setStatus(PaymentStatus.SUCCESSFUL);
+        order.setStatus(OrderStatus.SHIPPING);
+        order.setPaidAt(Instant.now().minusSeconds(3600));
+
+        service.cancelOrderByAdmin(orderId, "Package lost in transit");
+
+        verify(orderFundsService).refundCancelledOrder(orderId);
+        assertThat(order.getCancelReason()).isEqualTo("Package lost in transit");
+        verify(audit).record(Action.ORDER_ADMIN_CANCEL, orderId, OrderStatus.SHIPPING, OrderStatus.REFUNDED);
+        verify(applicationEventPublisher).publishEvent(new OrderStatusChangedEvent(
+                orderId, buyerId, order.getSellerId(), adminId, OrderStatus.SHIPPING, OrderStatus.REFUNDED));
+    }
+    @Test void adminCanCancelUnpaidCodOrderStuckInShippingAndReleaseHold() {
+        UUID adminId = UUID.randomUUID();
+        user.setId(adminId);
+        order.setStatus(OrderStatus.SHIPPING);
+
+        service.cancelOrderByAdmin(orderId, "Buyer unreachable");
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(order.getCancelReason()).isEqualTo("Buyer unreachable");
+        assertThat(product.getReservedCheckoutId()).isNull();
+        assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.CANCELLED);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        verify(audit).record(Action.ORDER_ADMIN_CANCEL, orderId, OrderStatus.SHIPPING, OrderStatus.CANCELLED);
+        verifyNoInteractions(orderFundsService);
+    }
     private Order order(UUID id,UUID listingId,BigDecimal amount,OrderStatus status) {
         var value=Order.builder().buyerId(buyerId).sellerId(UUID.randomUUID()).storeId(storeId).totalAmount(amount).status(status).build();
         ReflectionTestUtils.setField(value,"id",id);

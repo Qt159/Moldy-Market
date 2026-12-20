@@ -1,207 +1,114 @@
 # Moldy Market — System Design: High Level
 
+> **Cập nhật theo mã nguồn `main`:** `2026-12-08` (`Moldy-Market` `d262df2`, `Moldy-Market-User-Frontend` `219d415`, `Moldy-Market-Admin-Frontend` `b7b897f`)
+> **Kiến trúc:** Modular Monolith (Spring Boot `4.1.0`) + Transactional Outbox / SQS / AWS Lambda + Hai SPA React 19 độc lập.
+
 ---
 
 ## 1. Tổng quan kiến trúc
 
-Moldy Market được thiết kế theo kiến trúc **Modular Monolith** — một Spring Boot application duy nhất, chia thành các module có ranh giới nghiệp vụ rõ ràng. Cách này đơn giản để phát triển và deploy ở giai đoạn đầu, đồng thời có thể tách thành microservices sau khi traffic tăng.
+Moldy Market được triển khai theo kiến trúc **Modular Monolith** trên một Spring Boot application duy nhất (`com.moldy.moldymarket`), tách ranh giới nghiệp vụ thành **31 packages** giao tiếp nội bộ qua Spring Domain Events (`ApplicationEventPublisher`, `@TransactionalEventListener`), kết hợp cơ chế **Transactional Outbox → AWS SQS → AWS Lambda** cho tác vụ gửi email bất đồng bộ.
 
-### Nguyên tắc thiết kế
+### Nguyên tắc kiến trúc thực tế
 
-- Không dùng Redis hay message queue ở giai đoạn hiện tại; communication giữa modules được xử lý in-process. 
-- Mỗi module chịu trách nhiệm một nhóm nghiệp vụ, không phụ thuộc trực tiếp vào implementation của nhau.
-- **Escrow-first** — tất cả luồng tiền đi qua trạng thái tạm giữ trước khi giải ngân.
-- Notification trên DynamoDB, ảnh trên S3 — không làm phình PostgreSQL.
+- **Một backend thống nhất, bảo mật tại tầng ứng dụng:** Thay cho `Spring Cloud Gateway` trong dự thảo ban đầu, JWT validation (`JwtAuthenticationFilter`), phân quyền method (`@EnableMethodSecurity` + `@PreAuthorize`), CORS (`SecurityConfig`) và Rate Limiting (**Bucket4j + Redis 7 trên prod / In-memory trên local**) nằm trực tiếp trong Spring Boot.
+- **Ký quỹ nhất quán theo `OrderFunds`:** Tiền thu được từ SePay webhook hoặc Admin xác nhận thu COD đều ghi vào sổ `order_funds` trạng thái `HELD`, tự động hoàn tất sau 72h giao hàng (`OrderCompletionScheduler`), tự giải ngân cho seller sau 7 ngày đổi trả (`OrderFundsScheduler`), hoặc hoàn tự động về ví buyer khi Admin duyệt tranh chấp (`OrderFundsService`).
+- **Tách dữ liệu nặng & email bất đồng bộ:** Ảnh/tài liệu lưu trên **Amazon S3** (hoặc **SeaweedFS `s3-local`** ở local) thông qua presigned URL 5 phút; In-app Notification lưu trong bảng PostgreSQL `notifications` (đồng bộ `BEFORE_COMMIT` để đảm bảo ACID); Email gửi qua **PostgreSQL `notification_outbox` → SQS → `notification-lambda` → Brevo**.
 
 ---
 
-## 2. Architecture Diagram
-
+## 2. Sơ đồ kiến trúc
 
 ![HLD](../images/System_Design_High_Level.drawio.png)
 
+*(Ghi chú: Sơ đồ PNG tĩnh giữ từ thiết kế giai đoạn đầu; kiến trúc thực tế bỏ Spring Cloud Gateway & React Native Mobile, đồng thời chuyển In-app Notification về PostgreSQL và bổ sung Redis + Bucket4j + Outbox/Brevo — chi tiết xem [`TONG-HOP-THAY-DOI-SO-VOI-THIET-KE-BAN-DAU.md`](../TONG-HOP-THAY-DOI-SO-VOI-THIET-KE-BAN-DAU.md)).*
+
+```mermaid
+flowchart LR
+  UserFE["User Web App<br/>(React 19 + Vite, :5173)"] -->|"HTTPS REST + WSS /chat"| API["Spring Boot 4.1.0<br/>Modular Monolith (:8080)"]
+  AdminFE["Admin Portal<br/>(React 19 + Vite, :5174)"] -->|"HTTPS REST"| API
+  SePay["SePay Bank Webhook<br/>(HMAC / Apikey)"] -->|"POST webhook"| API
+
+  API -->|"JPA / JDBC"| PG[("PostgreSQL 16<br/>52+ tables & Outbox")]
+  API -->|"Bucket4j"| Redis[("Redis 7")]
+  API -->|"Presigned URL + Content Check"| S3["Amazon S3 / SeaweedFS"]
+
+  PG -->|"OutboxPublisher (SKIP LOCKED)"| SQS["Amazon SQS"]
+  SQS --> Lambda["AWS Lambda<br/>notification-lambda"]
+  Lambda --> Brevo["Brevo Email API"]
+  Lambda --> DDB[("DynamoDB<br/>(Lambda history sync)")]
+```
+
 ---
 
-## 3. Core Components
+## 3. Thành phần cốt lõi
 
 ### Client Layer
 
-| Client | Mô tả |
-|---|---|
-| **Web App** | React / Next.js. Giao diện chính cho Normal User, Store Owner, Appraiser |
-| **Mobile App** | React Native. Tập trung vào mua sắm và theo dõi đơn hàng |
-| **Admin Portal** | React, subdomain riêng. Chỉ Admin truy cập |
+| Client | Công nghệ thực tế | Đối tượng sử dụng |
+| :--- | :--- | :--- |
+| **User Frontend** | React `19.3.1`, Vite `8.3.5`, Tailwind CSS `4`, TanStack Query, STOMP/SockJS | Khách, Người mua, Người bán cá nhân, Chủ/Nhân viên gian hàng, Thẩm định viên (`21` feature modules) |
+| **Admin Frontend** | React `19.3.1`, Vite `8.3.5`, Tailwind CSS `4`, TanStack Query | Quản trị viên (`ADMIN`) tại origin/port riêng, cookie `moldy_admin_refresh` độc lập (`15` feature modules) |
 
-### API Gateway (Spring Cloud Gateway)
+### Application Layer (`com.moldy.moldymarket`)
 
-- TLS termination.
-- Rate limiting theo IP.
-- JWT validation ở tầng Gateway — giảm tải cho từng module.
-- Routing `/api/**` → Spring Boot, `/ws/**` → WebSocket endpoint.
+- **Security & Edge:** `JwtAuthenticationFilter` (HS256, TTL 15p), `CustomUserDetailsService` (nạp Role + Permission `FULL`/`CONDITIONAL` + quyền `StoreStaff` khi shop `ACTIVE`), `RateLimiter` (`RedisRateLimiter` / `InMemoryRateLimiter` cho 13 `RateLimitPolicy`), `SecurityConfig` (CORS `allowCredentials=true` với `X-Moldy-Auth` & `Retry-After`).
+- **WebSocket Realtime:** Endpoint `/chat` (SockJS + STOMP), `StompAuthInterceptor` kiểm tra JWT ở `CONNECT` / `SEND` / `SUBSCRIBE`, đẩy tin nhắn tới `/user/queue/messages`, `/user/queue/chat-reads`, `/user/queue/errors`.
+- **Background Schedulers (7 job):** `CheckoutExpirationScheduler` (60s), `OrderCompletionScheduler` (60s — auto complete sau 72h), `OrderFundsScheduler` (60s — release sau 7 ngày `returnDeadline`), `OfferExpirationScheduler` (10m), `OutboxPublisher` (5s), `UserLockExpirationScheduler` (60s), `S3FileCleanupJob` (1h, tắt mặc định).
 
-### Spring Boot Application
+### Data & Async Layer
 
-Một application duy nhất chứa tất cả modules. Modules giao tiếp với nhau qua **Spring Events** (in-process, synchronous) — không cần message broker bên ngoài.
-
-### Data Layer
-
-| Storage | Dữ liệu | Lý do |
-|---|---|---|
-| **PostgreSQL** | Toàn bộ dữ liệu nghiệp vụ | ACID, quan hệ, transaction |
-| **DynamoDB** | Notifications | Workload đơn giản, scale độc lập, không cần join, TTL tự động |
-| **Amazon S3** | Hình ảnh, tài liệu | Object storage, không làm phình DB |
+| Storage / Service | Dữ liệu thực tế | Vai trò |
+| :--- | :--- | :--- |
+| **PostgreSQL 16** | Toàn bộ dữ liệu nghiệp vụ, `notifications`, `notification_outbox`, `order_funds`, `catalog_variants`, `catalog_price_observations`, `admin_audit_entries`, `product_reports` | ACID transactions, Pessimistic Locking (`SELECT FOR UPDATE`), Full-Text Search |
+| **Redis 7** | Bộ đếm Bucket4j theo IP / account / email (`prod`) | Distributed rate limiting |
+| **Amazon S3 / SeaweedFS** | Ảnh sản phẩm, avatar, bằng chứng tranh chấp, tài liệu/báo cáo thẩm định (`stored_files`) | Object storage, validate magic byte PDF/JPEG/PNG/WEBP |
+| **SQS + Lambda + Brevo** | Payload `NotificationEvent` từ `notification_outbox` + Mailpit local cho OTP | Gửi email thông báo & OTP bất đồng bộ không khóa transaction |
 
 ---
 
-## 4. Service Breakdown
+## 4. Phân rã Module (`com.moldy.moldymarket` — 31 packages + `shared/` + `notification-lambda/`)
 
-```
-com.moldy.moldymarket
-├── auth/           # Đăng ký, đăng nhập, JWT, Google OAuth, OTP
-├── user/           # Profile, địa chỉ, ngân hàng, Legit Points
-├── listing/        # CRUD sản phẩm, upload ảnh, soft delete
-├── search/         # Full-text search, bộ lọc, sort
-├── offer/          # Gửi offer, counter-offer, trạng thái, hết hạn
-├── order/          # Tạo đơn, lifecycle, hủy đơn, xác nhận nhận hàng
-├── payment/        # Tích hợp VNPay/MoMo, Escrow logic, idempotency
-├── shipping/       # Tích hợp shipping API, tracking
-├── review/         # CRUD review, tính điểm uy tín
-├── voucher/        # Tạo voucher, áp dụng, kiểm tra quota
-├── wallet/         # Lịch sử ví, lệnh rút tiền, OTP 2FA
-├── chat/           # WebSocket handler, lịch sử tin nhắn
-├── notification/   # Ghi notification vào DynamoDB, gửi push qua AWS SNS
-├── appraiser/      # Workflow thẩm định, conflict-of-interest check
-├── store/          # Store CRUD, quản lý staff, store wallet
-├── admin/          # Quản lý user, danh mục, tranh chấp, Legit Points
-└── pricing/        # Auto-pricing engine, lưu price_predictions
-```
-
-### Giao tiếp giữa các modules
-
-Thay vì message queue, các modules giao tiếp qua **Spring `ApplicationEventPublisher`** — publish/consume event trong cùng một JVM process.
-
-Ví dụ:
-- `OrderService` publish `OrderCreatedEvent` sau khi tạo đơn thành công.
-- `NotificationModule` xử lý event này, tạo notification trong DynamoDB.
-- `ShippingModule` xử lý để khởi tạo bản ghi vận chuyển.
-
-Ưu điểm: không cần setup broker, dễ debug, đủ dùng cho giai đoạn đầu.
-
----
-
-## 5. Important Design Decisions
-
-### 5.1 Tại sao dùng Modular Monolith?
-
-- Đơn giản deploy
-- Chưa cần distributed-system phức tạp
-- Có thể tách service sau
-- Ranh giới giữa các module rõ
-
-### 5.2 Tại sao dùng PostgreSQL?
-
-- Order/payment/wallet cần transaction + consistency
-- Relational data: Các entity có quan hệ rõ ràng và cần query/join nên PostgreSQL phù hợp với mô hình dữ liệu của hệ thống.
-
-
-### 5.3 Tại sao dùng DynamoDB?
-
-- Notification workload đơn giản
-- Access pattern rõ: Mình biết trước ứng dụng sẽ đọc/ghi dữ liệu theo cách nào, nên có thể thiết kế DynamoDB table + partition key để phục vụ trực tiếp những truy vấn đó.
-- TTL: Có thể tự động loại bỏ các notification cũ sau một khoảng thời gian mà không cần tự xử lý cleanup.
-
-### 5.4 Tại sao dùng S3?
-
-- Object storage
-- Không đưa binary vào DB/backend: Client có thể upload trực tiếp lên S3 thông qua presigned URL, backend chỉ cần lưu object key/metadata trong database.
-
-### 5.5 Tại sao dùng API GATEWAY?
-
-- Single entry point: Client chỉ cần giao tiếp với một entry point thay vì gọi trực tiếp backend.
-- Rate limiting: Giới hạn request từ client/IP trước khi request đi vào application.
-- TLS: Tập trung xử lý HTTPS/TLS termination ở gateway.
-- Routing: Định tuyến request đến đúng backend endpoint, ví dụ `/api/**` cho REST API và `/ws/**` cho WebSocket.
-
-### 5.6 Tại sao dùng Events?
-
-- Giảm coupling giữa các module: module phát sinh event không cần biết chi tiết module nào sẽ xử lý event đó.
-- Các module có thể phản ứng độc lập: ví dụ OrderModule tạo order xong thì publish OrderCreatedEvent; NotificationModule nhận event để tạo notification, ShippingModule nhận event để khởi tạo shipment.
-- In-process: sử dụng Spring ApplicationEventPublisher, event được xử lý ngay trong cùng Spring Boot application, không cần Kafka/RabbitMQ/SQS.
-- Đơn giản hơn cho Modular Monolith: không phải vận hành thêm message broker khi hệ thống hiện tại chưa có nhu cầu distributed processing.
--Có thể chuyển sang message broker sau: nếu sau này tách module thành microservice hoặc cần xử lý asynchronous/scale độc lập, có thể thay cơ chế in-process bằng Kafka/RabbitMQ/SQS.
-
-
----
-
-## 6. Security Design
-
-### Authentication
-
-| Cơ chế | Chi tiết |
-|---|---|
-| JWT Access Token | HS256, TTL 15 phút, chứa `{ userId, role, workspaceType }` |
-| Refresh Token | Random UUID, lưu DB, TTL 7 ngày |
-| 2FA rút tiền | OTP cho các thao tác nhạy cảm như rút tiền |
-| Admin 2FA | Yêu cầu 2FA khi truy cập Admin Portal  |
-
-### Authorization
-
-```
-ADMIN        → toàn quyền
-STORE_OWNER  → quản lý gian hàng của mình
-STORE_STAFF  → quyền được Store Owner gán
-APPRAISER    → quyền thẩm định + Normal User
-USER         → mua bán cá nhân
-GUEST        → read-only (search, xem listing)
+```text
+com.moldy.moldymarket/
+├── user/ | role/ | userrole/ | permission/ | security/  # Auth (JWT/Cookie/OTP), Reset pass, RBAC, User lock
+├── store/                  # Gian hàng, Nhân viên gian hàng (max 10), StoreAccessGuard, SellerAvailabilityGuard
+├── category/ | catalog/    # Cây danh mục 2 cấp, Catalog biến thể & quan sát giá thị trường Chợ Tốt
+├── product/                # CRUD sản phẩm, Full-Text Search, Reservation 15p, ProductReport moderation
+├── pricing/                # ReferencePrice CRUD (hỗ trợ Appraiser; phần AutoPricing đã hủy bỏ, chờ dọn code)
+├── appraiser/ | appraisal/ | commission/ # Hồ sơ Appraiser, 6-step Appraisal workflow, Hoa hồng 70/75%
+├── offer/                  # Đàm phán giá (75%-100%, 3 lượt, TTL 24h) & OfferExpirationScheduler
+├── chat/                   # Conversation, Message, OfferChatEventListener, ChatAccessPolicy, STOMP /chat
+├── cart/                   # Giỏ hàng single-unit (qty = 1), chặn tự mua CART_001
+├── order/                  # CheckoutGroup (15p hold), Order (Buyer/Store/Admin), OrderFunds & Schedulers
+├── payment/                # Payment & PaymentTransaction, SePay webhook (HMAC + Apikey), QR banking
+├── dispute/                # DisputeRequest (tạo, hủy, mở lại, Admin duyệt hoàn tiền / bác bỏ)
+├── wallet/                 # Wallet, WalletTransaction ledger, Withdrawal, EscrowHold
+├── voucher/                # Platform & Shop Vouchers, reserved_quantity, voucher_redemptions (1 lần/user)
+├── review/ | wishlist/     # Đánh giá gian hàng & phản hồi, Danh sách yêu thích
+├── analytics/              # AdminAnalytics (/admin/analytics/overview), SellerAnalytics, Buyer price-history
+├── notification/           # NotificationEntity (PostgreSQL), NotificationEventListener, OutboxService/Publisher
+├── adminaudit/             # AdminAuditEntry & AdminAuditController (/api/v1/admin/audit)
+├── refund/                 # Refund entity stub (giữ chỗ mở rộng)
+├── common/                 # ApiResponse, PagedResponse, ErrorCode, GlobalExceptionHandler, ratelimit, storage
+├── config/                 # SecurityConfig, PaginationConfig, RoleInitializer, PermissionInitializer, CurrentUser
+└── controller/ | infrastructure/
 ```
 
-- Spring Security + `@PreAuthorize` kiểm tra role và ownership.
-- Appraiser không được thẩm định sản phẩm của chính mình — kiểm tra `appraisalRequest.sellerId != currentUserId`.
-- Store Staff không có quyền mua hàng và rút tiền — enforce tại service layer.
-
-### Data Security
-
-- Password được hash bằng BCrypt.
-- Sensitive data như thông tin ngân hàng được mã hóa trước khi lưu.
-- S3 access được kiểm soát bằng IAM và presigned URL.
+### Giao tiếp hướng sự kiện (`ApplicationEventPublisher`)
+- `OrderCreatedEvent`, `PaymentCompletedEvent`, `OfferEvent`, `DisputeStatusChangedEvent`, `AppraisalReportSubmittedEvent`, `WithdrawalChangedEvent`, `UserAccountStatusChangedEvent`:
+  - `PaymentCompletedEventListener`: đồng bộ xác nhận đơn, khóa sản phẩm sang `SOLD`, xóa item khỏi giỏ trong cùng transaction.
+  - `NotificationEventListener` (`BEFORE_COMMIT`): ghi PostgreSQL `notifications` và enqueue vào `notification_outbox`.
+  - `OfferChatEventListener` (`AFTER_COMMIT`): tạo/cập nhật Offer Card trong hội thoại chat và push qua STOMP.
 
 ---
 
-## 7. Tech Stack Summary
+## 5. Ngăn xếp công nghệ tổng hợp
 
-### Backend
-
-| Thành phần | Technology |
-|---|---|
-| Framework | Spring Boot 3.x |
-| Language | Java 17+ |
-| ORM | Spring Data JPA / Hibernate |
-| Security | Spring Security + JWT |
-| WebSocket | Spring WebSocket (STOMP) |
-| Internal Events | Spring `ApplicationEventPublisher` |
-| Payment Integration | SePay (bank transfer webhook) |
-
-### Frontend (đề xuất)
-
-| Thành phần | Technology |
-|---|---|
-| Web | React + Next.js |
-| Mobile | React Native (Expo) |
-| State | TanStack Query |
-| Realtime | SockJS + STOMP.js |
-| Charts | Recharts |
-
-### Infrastructure
-
-| Thành phần | Technology |
-|---|---|
-| Primary DB | PostgreSQL 15 |
-| NoSQL | AWS DynamoDB |
-| Object Storage | AWS S3 |
-| API Gateway | Spring Cloud Gateway |
-| Container | Docker + Docker Compose |
-| CI/CD | GitHub Actions |
-
----
-
-*Tài liệu này là thiết kế mức cao (high level). Khi traffic tăng, các bước nâng cấp tiếp theo có thể là: thêm Redis cache cho search/biểu đồ giá, thay Spring Events bằng RabbitMQ/SQS cho async processing, tách Notification service riêng.*
+| Lớp | Backend | User Frontend | Admin Frontend |
+| :--- | :--- | :--- | :--- |
+| **Ngôn ngữ / Runtime** | Java 17 (JDK 23), Spring Boot `4.1.0` | JS (ESM + JSDoc), Node `>=22`, React `19.3.1` | JS (ESM + JSDoc), Node `>=22`, React `19.3.1` |
+| **Build / Package** | Maven Wrapper (`pom.xml`, `shared`, `notification-lambda`) | Vite `8.3.5`, Tailwind `4.3.4` | Vite `8.3.5`, Tailwind `4.3.4` |
+| **State / Query / Form** | JPA/Hibernate, MapStruct `1.6.3`, Lombok `1.18.36` | TanStack Query `5`, React Router `7`, Zod `4`, Zustand `5` | TanStack Query `5`, React Router `7`, Zod `4`, Zustand `5` |
+| **Realtime / HTTP** | Spring WebSocket STOMP + SockJS | Axios `1.21`, `@stomp/stompjs`, `sockjs-client` | Axios `1.21` |
+| **Kiểm thử** | JUnit 5, Mockito, Testcontainers (71 files) | Vitest `5.1`, RTL (`97` files / `619` tests) | Vitest `5.1`, RTL (`30` files / `130` tests) |

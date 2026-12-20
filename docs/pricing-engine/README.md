@@ -1,5 +1,7 @@
 # Pricing Engine - Complete Implementation Package
 
+> **[LEGACY / ARCHIVED — ĐÃ HỦY BỎ AUTO PRICING]** Nhóm dự án đã hủy bỏ hoàn toàn tính năng định giá tự động (`POST /api/pricing/auto`, `AutoPricingService`), giữ lại trọng tâm **Thẩm định viên (`Appraiser`)** và dữ liệu tham chiếu giá. Xem tài liệu hiện hành tại [pricing-engine.md](../features/pricing-engine.md) và [TONG-HOP-THAY-DOI-SO-VOI-THIET-KE-BAN-DAU.md](../TONG-HOP-THAY-DOI-SO-VOI-THIET-KE-BAN-DAU.md).
+
 **Status:** Phase 1 Production Ready ✓ | Phase 2 Blocked  
 **Date:** October 9, 2026  
 **All 12 Tasks Completed** ✓

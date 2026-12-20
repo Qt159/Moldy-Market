@@ -23,6 +23,7 @@ import com.moldy.moldymarket.product.mapper.ProductMapper;
 import com.moldy.moldymarket.product.repository.ProductRepository;
 import com.moldy.moldymarket.security.PermissionConstants;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
+import com.moldy.moldymarket.store.entity.Store;
 import com.moldy.moldymarket.store.service.StoreAccessGuard;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -258,6 +259,38 @@ class ProductServiceTest {
 
         // Assert
         verify(storeAccessGuard).requireStoreAccess(storeId, sellerId, PermissionConstants.PRODUCT_CREATE);
+    }
+
+    @Test
+    @DisplayName("should assign store owner as product sellerId when staff creates a store product")
+    void should_assignStoreOwnerAsSeller_when_staffCreatesStoreProduct() {
+        UUID storeId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        UUID staffId = UUID.randomUUID();
+        UUID imageFileId = UUID.randomUUID();
+        Store store = new Store(ownerId, "Tech Shop", "desc", "123 Le Loi");
+        ReflectionTestUtils.setField(store, "id", storeId);
+
+        Authentication staffAuth = mockAuth(staffId);
+        CreateProductRequest request = new CreateProductRequest(
+                storeId, categoryId, "Staff Posted Laptop", "desc",
+                BigDecimal.valueOf(2000000), ProductCondition.USED,
+                PricingStrategy.SELLER_SET, null, null, List.of(imageFileId), null, null, null
+        );
+
+        when(storeAccessGuard.requireStoreAccess(storeId, staffId, PermissionConstants.PRODUCT_CREATE))
+                .thenReturn(store);
+        when(productRepository.countByStoreIdAndStatusIn(eq(storeId), anySet())).thenReturn(0L);
+        when(productRepository.save(any(Product.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(productMapper.toResponse(any(Product.class))).thenReturn(mock(ProductResponse.class));
+
+        productService.create(staffAuth, request);
+
+        ArgumentCaptor<Product> captor = ArgumentCaptor.forClass(Product.class);
+        verify(productRepository).save(captor.capture());
+        assertThat(captor.getValue().getSellerId()).isEqualTo(ownerId);
+        assertThat(captor.getValue().getStoreId()).isEqualTo(storeId);
+        verify(fileStorageService).validateAndLinkFiles(List.of(imageFileId), staffId, FilePurpose.PRODUCT_IMAGE);
     }
 
     @Test

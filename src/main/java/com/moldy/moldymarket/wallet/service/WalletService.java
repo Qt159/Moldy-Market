@@ -3,6 +3,8 @@ package com.moldy.moldymarket.wallet.service;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
+import com.moldy.moldymarket.order.entity.OrderFunds;
+import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.wallet.dto.response.WalletResponse;
 import com.moldy.moldymarket.wallet.dto.response.WalletTransactionResponse;
 import com.moldy.moldymarket.wallet.entity.Wallet;
@@ -29,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class WalletService {
     WalletRepository walletRepository;
     WalletTransactionRepository walletTransactionRepository;
+    OrderFundsRepository orderFundsRepository;
     WalletMapper walletMapper;
     CurrentUser currentUser;
     ConcurrentHashMap<UUID, Object> walletInitLocks = new ConcurrentHashMap<>();
@@ -50,7 +53,7 @@ public class WalletService {
     @Transactional
     public WalletResponse getMyWallet() {
         UUID userId = currentUser.findCurrentUser().getId();
-        return walletMapper.toWalletResponse(getOrCreateWallet(userId));
+        return toWalletResponse(getOrCreateWallet(userId));
     }
 
     @Transactional
@@ -63,7 +66,23 @@ public class WalletService {
                 ? getOrCreateWallet(userId)
                 : walletRepository.findByUserId(userId)
                     .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
-        return walletMapper.toWalletResponse(wallet);
+        return toWalletResponse(wallet);
+    }
+
+    private WalletResponse toWalletResponse(Wallet wallet) {
+        WalletResponse mapped = walletMapper.toWalletResponse(wallet);
+        if (mapped == null) {
+            return null;
+        }
+        BigDecimal heldBalance = orderFundsRepository.sumSellerAmountByState(
+                wallet.getUserId(), OrderFunds.State.HELD);
+        return new WalletResponse(
+                mapped.userId(),
+                mapped.availableBalance(),
+                heldBalance != null ? heldBalance : BigDecimal.ZERO,
+                mapped.pendingWithdrawBalance(),
+                mapped.status()
+        );
     }
 
     @Transactional
@@ -100,6 +119,65 @@ public class WalletService {
                 orderId.toString(),
                 idempotencyKey,
                 "Dispute refund for order " + label
+        );
+        walletTransactionRepository.save(tx);
+    }
+
+    @Transactional
+    public void creditOrderAdminRefund(UUID buyerId, UUID orderId, String orderCode, BigDecimal amount) {
+        if (buyerId == null || amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        String idempotencyKey = "admin-order-refund:" + orderId;
+        if (walletTransactionRepository.existsByIdempotencyKey(idempotencyKey)) {
+            return;
+        }
+
+        getOrCreateWallet(buyerId);
+        Wallet wallet = walletRepository.findByUserIdForUpdate(buyerId)
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
+        wallet.setAvailableBalance(wallet.getAvailableBalance().add(amount));
+        walletRepository.save(wallet);
+
+        String label = orderCode != null && !orderCode.isBlank() ? orderCode : orderId.toString();
+        WalletTransaction tx = WalletTransaction.create(
+                wallet,
+                TransactionType.REFUND,
+                amount,
+                "ADMIN_ORDER_REFUND",
+                orderId.toString(),
+                idempotencyKey,
+                "Admin cancellation refund for order " + label
+        );
+        walletTransactionRepository.save(tx);
+    }
+
+    @Transactional
+    public void creditPaymentTransactionRefund(
+            UUID buyerId, UUID transactionId, String paymentCode, BigDecimal amount) {
+        if (buyerId == null || transactionId == null || amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        String idempotencyKey = "payment-tx-refund:" + transactionId;
+        if (walletTransactionRepository.existsByIdempotencyKey(idempotencyKey)) {
+            return;
+        }
+
+        getOrCreateWallet(buyerId);
+        Wallet wallet = walletRepository.findByUserIdForUpdate(buyerId)
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
+        wallet.setAvailableBalance(wallet.getAvailableBalance().add(amount));
+        walletRepository.save(wallet);
+
+        String label = paymentCode != null && !paymentCode.isBlank() ? paymentCode : transactionId.toString();
+        WalletTransaction tx = WalletTransaction.create(
+                wallet,
+                TransactionType.REFUND,
+                amount,
+                "PAYMENT_TX_REFUND",
+                transactionId.toString(),
+                idempotencyKey,
+                "Reconciliation refund for bank transfer " + label
         );
         walletTransactionRepository.save(tx);
     }

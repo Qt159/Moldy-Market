@@ -282,6 +282,73 @@ public class OrderService {
     }
 
     @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(timeout = 30)
+    public OrderResponse cancelOrderByAdmin(UUID orderId, String reason) {
+        var locked = lockOrder(orderId);
+        var order = locked.order();
+        UUID adminId = currentUser.findCurrentUser().getId();
+        String trimmedReason = reason == null || reason.isBlank() ? null : reason.trim();
+        OrderStatus oldStatus = order.getStatus();
+
+        if (order.getPaidAt() != null) {
+            if (oldStatus != OrderStatus.CONFIRMED
+                    && oldStatus != OrderStatus.SHIPPING
+                    && oldStatus != OrderStatus.DELIVERED) {
+                throw invalidState();
+            }
+            orderFundsService.refundCancelledOrder(orderId);
+            if (trimmedReason != null) {
+                order.setCancelReason(trimmedReason);
+            }
+            audit.record(Action.ORDER_ADMIN_CANCEL, orderId, oldStatus, OrderStatus.REFUNDED);
+            applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
+                    order.getId(), order.getBuyerId(), order.getSellerId(), adminId,
+                    oldStatus, OrderStatus.REFUNDED));
+            return orderResponses.toResponse(order);
+        }
+
+        if (locked.payment().getMethod() != PaymentMethod.COD
+                || locked.payment().getStatus() != PaymentStatus.PENDING
+                || locked.checkout().getStatus() != CheckoutGroupStatus.PAY_ON_DELIVERY
+                || (oldStatus != OrderStatus.PENDING_CONFIRMED
+                && oldStatus != OrderStatus.CONFIRMED
+                && oldStatus != OrderStatus.SHIPPING)) {
+            throw invalidState();
+        }
+
+        Instant now = Instant.now();
+        List<UUID> cancelledProductIds = productIds(List.of(order));
+        for (UUID productId : cancelledProductIds) {
+            productRepository.findByIdForUpdate(productId)
+                    .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND))
+                    .releaseReservationFor(locked.checkout().getId(), now);
+        }
+        offerRepository.findAllByCheckoutGroupIdAndProductIdIn(locked.checkout().getId(), cancelledProductIds)
+                .forEach(offer -> offer.unlinkCheckoutGroup(locked.checkout().getId(), now));
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setCancelledAt(now);
+        if (trimmedReason != null) {
+            order.setCancelReason(trimmedReason);
+        }
+        order.setUpdatedAt(now);
+
+        CheckoutGroupStatus previousGroupStatus = locked.checkout().getStatus();
+        updateCodGroup(locked.checkout(), locked.payment(), now);
+        if (previousGroupStatus != CheckoutGroupStatus.CANCELLED
+                && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED
+                && locked.checkout().getVoucherId() != null) {
+            voucherService.restoreConsumed(locked.checkout().getVoucherId());
+            voucherService.releaseRedemption(locked.checkout().getId());
+        }
+
+        audit.record(Action.ORDER_ADMIN_CANCEL, orderId, oldStatus, OrderStatus.CANCELLED);
+        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
+                order.getId(), order.getBuyerId(), order.getSellerId(), adminId,
+                oldStatus, OrderStatus.CANCELLED));
+        return orderResponses.toResponse(order);
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public int cancelPendingConfirmedOrdersOfSeller(UUID sellerUserId, UUID actorId) {
         int cancelledCount = 0;

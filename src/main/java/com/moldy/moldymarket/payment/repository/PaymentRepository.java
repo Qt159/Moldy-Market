@@ -20,6 +20,7 @@ import java.util.UUID;
 @Repository
 public interface PaymentRepository extends JpaRepository<Payment, UUID> {
     Optional<Payment> findByPaymentCode(String paymentCode);
+    List<Payment> findAllByPaymentCodeIn(Collection<String> paymentCodes);
     @Query("select p.checkoutGroupId from Payment p where p.paymentCode = :code")
     Optional<UUID> findCheckoutGroupIdByPaymentCode(@Param("code") String code);
     List<Payment> findAllByPayerIdOrderByCreatedAtDesc(UUID payerId);

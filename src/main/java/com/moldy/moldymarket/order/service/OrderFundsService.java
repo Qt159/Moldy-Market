@@ -8,6 +8,8 @@ import com.moldy.moldymarket.order.entity.OrderFunds.State;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.order.repository.OrderRepository;
+import com.moldy.moldymarket.store.entity.Store;
+import com.moldy.moldymarket.store.repository.StoreRepository;
 import com.moldy.moldymarket.wallet.repository.EscrowHoldRepository;
 import com.moldy.moldymarket.wallet.service.WalletService;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,7 @@ public class OrderFundsService {
     private final OrderRepository orderRepository;
     private final OrderFundsRepository fundsRepository;
     private final EscrowHoldRepository escrowHoldRepository;
+    private final StoreRepository storeRepository;
     private final WalletService walletService;
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -49,8 +52,13 @@ public class OrderFundsService {
         if (funds == null || funds.getState() != State.HELD) return;
 
         funds.capture(Instant.now());
+        UUID payoutRecipientId = order.getStoreId() == null
+                ? order.getSellerId()
+                : storeRepository.findById(order.getStoreId())
+                        .map(Store::getOwnerId)
+                        .orElse(order.getSellerId());
         walletService.creditSellerPayout(
-                order.getSellerId(), orderId, order.getOrderCode(), funds.getSellerPayoutAmount());
+                payoutRecipientId, orderId, order.getOrderCode(), funds.getSellerPayoutAmount());
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -66,6 +74,26 @@ public class OrderFundsService {
         walletService.creditDisputeRefund(
                 order.getBuyerId(), orderId, order.getOrderCode(), funds.getBuyerPaidAmount());
         order.setStatus(OrderStatus.REFUNDED);
+        order.setUpdatedAt(now);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refundCancelledOrder(UUID orderId) {
+        Order order = lockOrder(orderId);
+        if (order.getPaidAt() == null
+                || (order.getStatus() != OrderStatus.CONFIRMED
+                && order.getStatus() != OrderStatus.SHIPPING
+                && order.getStatus() != OrderStatus.DELIVERED)) {
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+        OrderFunds funds = fundsRepository.findById(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED));
+        Instant now = Instant.now();
+        funds.refund(now);
+        walletService.creditOrderAdminRefund(
+                order.getBuyerId(), orderId, order.getOrderCode(), funds.getBuyerPaidAmount());
+        order.setStatus(OrderStatus.REFUNDED);
+        order.setCancelledAt(now);
         order.setUpdatedAt(now);
     }
 

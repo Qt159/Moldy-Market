@@ -122,7 +122,6 @@ public class PaymentTransactionService {
                 payment.getId(), checkoutId, code, payment.getAmount(), incomingTransfer.externalId());
         events.publishEvent(new PaymentCompletedEvent(
                 payment.getId(), payment.getCheckoutGroupId(), payment.getPayerId(), payment.getAmount(), now));
-        //todo: late/duplicate -> refund or re-reserve for buyers
     }
 
     @Transactional(readOnly = true)

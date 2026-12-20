@@ -1,12 +1,12 @@
 package com.moldy.moldymarket.analytics.admin.repository;
 
 import com.moldy.moldymarket.order.entity.Order;
+import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.store.entity.StoreStatus;
 import com.moldy.moldymarket.user.entity.UserStatus;
-import com.moldy.moldymarket.wallet.enums.EscrowStatus;
 import com.moldy.moldymarket.wallet.enums.WithdrawalStatus;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -44,12 +44,12 @@ public interface AdminAnalyticsRepository extends JpaRepository<Order, UUID> {
             Instant createdAt
     ) {}
 
-    record EscrowAggregateRow(
-            EscrowStatus status,
+    record OrderFundsAggregateRow(
+            OrderFunds.State state,
+            OrderStatus orderStatus,
             long count,
-            BigDecimal amount,
-            BigDecimal capturedAmount,
-            BigDecimal releasedAmount
+            BigDecimal buyerPaidAmount,
+            BigDecimal sellerPayoutAmount
     ) {}
 
     record WithdrawalAggregateRow(
@@ -125,30 +125,31 @@ public interface AdminAnalyticsRepository extends JpaRepository<Order, UUID> {
     );
 
     @Query("""
-            SELECT COALESCE(SUM(e.feeAmount), 0)
-            FROM EscrowHold e
-            WHERE e.status = :capturedStatus
-              AND e.resolvedAt >= :fromInstant
-              AND e.resolvedAt < :toInstant
+            SELECT COALESCE(SUM(f.buyerPaidAmount - f.sellerPayoutAmount), 0)
+            FROM OrderFunds f
+            WHERE f.state = :capturedState
+              AND f.settledAt >= :fromInstant
+              AND f.settledAt < :toInstant
             """)
-    BigDecimal sumCapturedEscrowFeesInRange(
-            @Param("capturedStatus") EscrowStatus capturedStatus,
+    BigDecimal sumCapturedOrderFundsFeesInRange(
+            @Param("capturedState") OrderFunds.State capturedState,
             @Param("fromInstant") Instant fromInstant,
             @Param("toInstant") Instant toInstant
     );
 
     @Query("""
-            SELECT new com.moldy.moldymarket.analytics.admin.repository.AdminAnalyticsRepository$EscrowAggregateRow(
-                e.status,
-                COUNT(e),
-                COALESCE(SUM(e.amount), 0),
-                COALESCE(SUM(e.capturedAmount), 0),
-                COALESCE(SUM(e.releasedAmount), 0)
+            SELECT new com.moldy.moldymarket.analytics.admin.repository.AdminAnalyticsRepository$OrderFundsAggregateRow(
+                f.state,
+                o.status,
+                COUNT(f),
+                COALESCE(SUM(f.buyerPaidAmount), 0),
+                COALESCE(SUM(f.sellerPayoutAmount), 0)
             )
-            FROM EscrowHold e
-            GROUP BY e.status
+            FROM OrderFunds f
+            JOIN Order o ON o.id = f.orderId
+            GROUP BY f.state, o.status
             """)
-    List<EscrowAggregateRow> aggregateEscrowsByStatus();
+    List<OrderFundsAggregateRow> aggregateOrderFundsByStateAndOrderStatus();
 
     @Query("""
             SELECT new com.moldy.moldymarket.analytics.admin.repository.AdminAnalyticsRepository$WithdrawalAggregateRow(

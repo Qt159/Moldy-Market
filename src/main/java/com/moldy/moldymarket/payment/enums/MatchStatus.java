@@ -6,5 +6,6 @@ public enum MatchStatus {
     AMOUNT_MISMATCH,
     LATE,
     DUPLICATE,
-    IGNORED
+    IGNORED,
+    REFUNDED
 }

@@ -6,12 +6,12 @@ import com.moldy.moldymarket.analytics.admin.repository.AdminAnalyticsRepository
 import com.moldy.moldymarket.analytics.admin.repository.AdminAnalyticsRepository.*;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.store.entity.StoreStatus;
 import com.moldy.moldymarket.user.entity.UserStatus;
-import com.moldy.moldymarket.wallet.enums.EscrowStatus;
 import com.moldy.moldymarket.wallet.enums.WithdrawalStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -127,8 +127,8 @@ public class AdminAnalyticsService {
                 ? BigDecimal.ZERO
                 : completedRevenue.divide(BigDecimal.valueOf(completedOrders.size()), 0, RoundingMode.HALF_UP);
 
-        BigDecimal platformFeeRevenue = zeroIfNull(analyticsRepository.sumCapturedEscrowFeesInRange(
-                EscrowStatus.CAPTURED, fromInstant, toInstant));
+        BigDecimal platformFeeRevenue = zeroIfNull(analyticsRepository.sumCapturedOrderFundsFeesInRange(
+                OrderFunds.State.CAPTURED, fromInstant, toInstant));
 
         long activeUsers = analyticsRepository.countUsersByStatus(UserStatus.ACTIVE);
         long newUsersInRange = analyticsRepository.countUsersCreatedInRange(fromInstant, toInstant);
@@ -151,7 +151,7 @@ public class AdminAnalyticsService {
         );
 
         FinanceSnapshot finance = buildFinanceSnapshot(
-                analyticsRepository.aggregateEscrowsByStatus(),
+                analyticsRepository.aggregateOrderFundsByStateAndOrderStatus(),
                 analyticsRepository.aggregateWithdrawalsByStatus()
         );
 
@@ -246,7 +246,7 @@ public class AdminAnalyticsService {
     }
 
     private FinanceSnapshot buildFinanceSnapshot(
-            List<EscrowAggregateRow> escrowRows,
+            List<OrderFundsAggregateRow> orderFundsRows,
             List<WithdrawalAggregateRow> withdrawalRows
     ) {
         BigDecimal escrowHeldAmount = BigDecimal.ZERO;
@@ -256,17 +256,19 @@ public class AdminAnalyticsService {
         BigDecimal escrowCapturedAmount = BigDecimal.ZERO;
         BigDecimal escrowReleasedAmount = BigDecimal.ZERO;
 
-        for (EscrowAggregateRow row : escrowRows) {
-            if (row.status() == EscrowStatus.HELD) {
-                escrowHeldAmount = zeroIfNull(row.amount());
-                escrowHeldCount = row.count();
-            } else if (row.status() == EscrowStatus.DISPUTED) {
-                escrowDisputedAmount = zeroIfNull(row.amount());
-                escrowDisputedCount = row.count();
-            } else if (row.status() == EscrowStatus.CAPTURED) {
-                escrowCapturedAmount = zeroIfNull(row.capturedAmount());
-            } else if (row.status() == EscrowStatus.RELEASED) {
-                escrowReleasedAmount = zeroIfNull(row.releasedAmount());
+        for (OrderFundsAggregateRow row : orderFundsRows) {
+            if (row.state() == OrderFunds.State.HELD) {
+                if (row.orderStatus() == OrderStatus.DISPUTED) {
+                    escrowDisputedAmount = escrowDisputedAmount.add(zeroIfNull(row.buyerPaidAmount()));
+                    escrowDisputedCount += row.count();
+                } else {
+                    escrowHeldAmount = escrowHeldAmount.add(zeroIfNull(row.sellerPayoutAmount()));
+                    escrowHeldCount += row.count();
+                }
+            } else if (row.state() == OrderFunds.State.CAPTURED) {
+                escrowCapturedAmount = escrowCapturedAmount.add(zeroIfNull(row.sellerPayoutAmount()));
+            } else if (row.state() == OrderFunds.State.REFUNDED) {
+                escrowReleasedAmount = escrowReleasedAmount.add(zeroIfNull(row.buyerPaidAmount()));
             }
         }
 

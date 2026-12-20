@@ -5,12 +5,12 @@ import com.moldy.moldymarket.analytics.admin.repository.AdminAnalyticsRepository
 import com.moldy.moldymarket.analytics.admin.repository.AdminAnalyticsRepository.*;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.store.entity.StoreStatus;
 import com.moldy.moldymarket.user.entity.UserStatus;
-import com.moldy.moldymarket.wallet.enums.EscrowStatus;
 import com.moldy.moldymarket.wallet.enums.WithdrawalStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -66,17 +66,18 @@ class AdminAnalyticsServiceTest {
                 new PaymentMethodRow(group1, PaymentMethod.ONLINE_BANKING, day1.minusSeconds(60)),
                 new PaymentMethodRow(group2, PaymentMethod.COD, day3)
         ));
-        when(analyticsRepository.sumCapturedEscrowFeesInRange(eq(EscrowStatus.CAPTURED), any(), any()))
+        when(analyticsRepository.sumCapturedOrderFundsFeesInRange(eq(OrderFunds.State.CAPTURED), any(), any()))
                 .thenReturn(new BigDecimal("100000"));
         when(analyticsRepository.countUsersByStatus(UserStatus.ACTIVE)).thenReturn(42L);
         when(analyticsRepository.countUsersCreatedInRange(any(), any())).thenReturn(5L);
         when(analyticsRepository.countStoresByStatus(StoreStatus.ACTIVE)).thenReturn(9L);
         when(analyticsRepository.countProductsByStatus(ProductStatus.ACTIVE)).thenReturn(63L);
-        when(analyticsRepository.aggregateEscrowsByStatus()).thenReturn(List.of(
-                new EscrowAggregateRow(EscrowStatus.HELD, 2L, new BigDecimal("3000000"), BigDecimal.ZERO, BigDecimal.ZERO),
-                new EscrowAggregateRow(EscrowStatus.DISPUTED, 1L, new BigDecimal("750000"), BigDecimal.ZERO, BigDecimal.ZERO),
-                new EscrowAggregateRow(EscrowStatus.CAPTURED, 4L, new BigDecimal("8000000"), new BigDecimal("7600000"), BigDecimal.ZERO),
-                new EscrowAggregateRow(EscrowStatus.RELEASED, 1L, new BigDecimal("500000"), BigDecimal.ZERO, new BigDecimal("500000"))
+        when(analyticsRepository.aggregateOrderFundsByStateAndOrderStatus()).thenReturn(List.of(
+                new OrderFundsAggregateRow(OrderFunds.State.HELD, OrderStatus.CONFIRMED, 1L, new BigDecimal("1500000"), new BigDecimal("1500000")),
+                new OrderFundsAggregateRow(OrderFunds.State.HELD, OrderStatus.DELIVERED, 1L, new BigDecimal("1500000"), new BigDecimal("1500000")),
+                new OrderFundsAggregateRow(OrderFunds.State.HELD, OrderStatus.DISPUTED, 1L, new BigDecimal("750000"), new BigDecimal("750000")),
+                new OrderFundsAggregateRow(OrderFunds.State.CAPTURED, OrderStatus.COMPLETED, 4L, new BigDecimal("8000000"), new BigDecimal("7600000")),
+                new OrderFundsAggregateRow(OrderFunds.State.REFUNDED, OrderStatus.REFUNDED, 1L, new BigDecimal("500000"), new BigDecimal("500000"))
         ));
         when(analyticsRepository.aggregateWithdrawalsByStatus()).thenReturn(List.of(
                 new WithdrawalAggregateRow(WithdrawalStatus.REQUESTED, 2L, new BigDecimal("1200000")),
@@ -107,10 +108,13 @@ class AdminAnalyticsServiceTest {
         assertThat(response.summary().activeUsers()).isEqualTo(42);
         assertThat(response.summary().newUsersInRange()).isEqualTo(5);
 
-        // Finance snapshot combines REQUESTED + PROCESSING into pending withdrawals
+        // Finance snapshot combines HELD non-disputed rows and REQUESTED + PROCESSING withdrawals
         assertThat(response.finance().escrowHeldAmount()).isEqualByComparingTo("3000000");
         assertThat(response.finance().escrowHeldCount()).isEqualTo(2);
         assertThat(response.finance().escrowDisputedAmount()).isEqualByComparingTo("750000");
+        assertThat(response.finance().escrowDisputedCount()).isEqualTo(1);
+        assertThat(response.finance().escrowCapturedAmount()).isEqualByComparingTo("7600000");
+        assertThat(response.finance().escrowReleasedAmount()).isEqualByComparingTo("500000");
         assertThat(response.finance().pendingWithdrawalAmount()).isEqualByComparingTo("2000000");
         assertThat(response.finance().pendingWithdrawalCount()).isEqualTo(3);
         assertThat(response.finance().completedWithdrawalAmount()).isEqualByComparingTo("5500000");

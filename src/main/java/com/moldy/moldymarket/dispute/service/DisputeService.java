@@ -58,12 +58,20 @@ public class DisputeService {
 
         //validate order
         if(!order.getBuyerId().equals(user.getId())) throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
-        if(!order.getStatus().equals(OrderStatus.COMPLETED)){
+        if (order.getStatus() == OrderStatus.COMPLETED) {
+            if (order.getReturnDeadline() == null || !Instant.now().isBefore(order.getReturnDeadline()))
+                throw new AppException(ErrorCode.DISPUTE_PERIOD_EXPIRED);
+        } else if (order.getStatus() == OrderStatus.CONFIRMED
+                || order.getStatus() == OrderStatus.SHIPPING
+                || order.getStatus() == OrderStatus.DELIVERED) {
+            // Đơn chưa hoàn tất chỉ mở được khiếu nại khi đã thu tiền vào sổ ký quỹ (SePay hoặc COD đã thu hộ).
+            if (order.getPaidAt() == null) {
+                throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+            }
+        } else {
             throw new AppException(ErrorCode.INVALID_ORDER_STATE);
         }
         if(order.getSellerId() == null) throw new AppException(ErrorCode.INVALID_ORDER);
-        if(order.getReturnDeadline() == null || !Instant.now().isBefore(order.getReturnDeadline()))
-            throw new AppException(ErrorCode.DISPUTE_PERIOD_EXPIRED);
         var existingDispute = disputeRepository.findByOrderId(order.getId());
         if (request.imageFileIds() != null && request.imageUrls() != null && !request.imageUrls().isEmpty())
             throw new AppException(ErrorCode.INVALID_REQUEST, "Use either imageUrls or imageFileIds");
@@ -120,7 +128,7 @@ public class DisputeService {
         var disputeRequest = disputeRepository.findByOrderId(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.DISPUTE_NOT_EXISTED));
         requireOpenDispute(order, disputeRequest);
-        order.setStatus(OrderStatus.COMPLETED);
+        order.setStatus(resolveStatusBeforeDispute(order));
         disputeRequest.cancel();
         return withMedia(disputeMapper.toDisputeResponse(disputeRequest), disputeRequest);
     }
@@ -157,7 +165,7 @@ public class DisputeService {
             }
             case REJECT -> {
                 disputeRequest.reject(user.getId(), request.note());
-                order.setStatus(OrderStatus.COMPLETED);
+                order.setStatus(resolveStatusBeforeDispute(order));
             }
         }
         applicationEventPublisher.publishEvent(new DisputeStatusChangedEvent(
@@ -172,6 +180,21 @@ public class DisputeService {
     }
 
     //helpers
+    private OrderStatus resolveStatusBeforeDispute(Order order) {
+        if (order.getCompletedAt() != null || order.getReturnDeadline() != null) {
+            return OrderStatus.COMPLETED;
+        }
+        if (order.getDeliveredAt() != null) {
+            return OrderStatus.DELIVERED;
+        }
+        if (order.getShippedAt() != null) {
+            return OrderStatus.SHIPPING;
+        }
+        if (order.getConfirmedAt() != null) {
+            return OrderStatus.CONFIRMED;
+        }
+        return OrderStatus.COMPLETED;
+    }
     private List<DisputeSummaryResponse> mapDisputeSummaries(List<DisputeRequest> disputes) {
         if (disputes == null || disputes.isEmpty()) {
             return List.of();

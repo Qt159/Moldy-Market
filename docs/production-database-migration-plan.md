@@ -1,42 +1,50 @@
-# Production database migration plan
+# Production Database Migration Plan
 
-## Current state
+> **Cập nhật theo mã nguồn `main`:** `2026-12-08` (`d262df2`)
 
-- The backend uses Spring Boot 4.1.0, PostgreSQL, and 43 JPA entity classes. Entities define foreign-key relationships, unique constraints, and indexes, but the repository does not contain a production schema snapshot or a complete schema export.
-- The local profile uses Hibernate `update` for development. The production profile uses `none` and disables SQL initialization, so startup cannot silently alter an unknown schema. Hibernate `validate` is intentionally not enabled until an actual RDS schema snapshot has been compared with the entities and the migration baseline is approved.
-- Neither Flyway nor Liquibase is configured in `pom.xml`.
-- `src/main/resources/db/migration` contains three manually applied SQL scripts. The files are not managed by a migration runner. They cover enum check constraints/indexes, chat read-cursor columns, and a larger demo-integration schema change. The latter alters existing tables and updates dispute participant data, so it needs a restored production copy and reviewed preconditions before use.
-- No database connection, migration, or DDL was executed during this preparation.
+## Trạng thái hiện hành (Verified in Source)
 
-## Migration inventory and risk
+- Backend sử dụng **Spring Boot `4.1.0`**, **PostgreSQL `16`**, **48 JPA `@Entity` classes**, **8 bảng `@ElementCollection`** và **4 bảng SQL/JDBC thuần** (`notification_outbox`, `catalog_variants`, `catalog_price_observations`, `voucher_redemptions`).
+- Profile `local` (`application-local.yaml`) chạy `spring.jpa.hibernate.ddl-auto: update` để phát triển nhanh trên Docker Compose.
+- Profile `prod` (`application-prod.yaml` — mặc định trong `application.yaml`) cấu hình:
+  - `spring.jpa.hibernate.ddl-auto: validate`
+  - `spring.sql.init.mode: never`
+  - `sslmode=verify-full` kèm `sslrootcert=${DB_SSL_ROOT_CERT}`
+- **Chưa cấu hình Flyway hay Liquibase** trong `pom.xml`. Các thay đổi schema production được quản lý tường minh qua 9 script SQL trong [`deploy/sql/`](../deploy/sql/) và chạy thủ công bởi operator trước khi khởi động app.
 
-The entity model covers users and authentication, roles/permissions, stores and staff, products/categories, carts, orders and checkout, payments/refunds, appraisal, commission, wallets/escrow/withdrawals, disputes, reviews, vouchers, stored files, chat, pricing, and notification outbox data. Entity annotations describe a significant set of relations, unique constraints, and indexes. Database-level state, current enum values, legacy columns, data quality, and constraint names cannot be inferred reliably from entity annotations alone.
+---
 
-Existing SQL files:
+## Kiểm kê các script SQL hiện có (`deploy/sql/`)
 
-| Script | Scope | Review needed |
-| --- | --- | --- |
-| `V20261120__checkout_statuses.sql` | Replaces status check constraints and adds a payment index | Confirm existing check names and enum ordinal range |
-| `V20261121__chat_read_cursors.sql` | Adds two nullable cursor columns | Confirm table name and column state |
-| `V20261123__demo_integration_schema.sql` | Adds voucher/file columns, tables/indexes, and migrates dispute participant data | Restore-test first; verify nulls, duplicates, names, data, lock duration, and all preconditions |
+| Thứ tự | Script | Nội dung DDL & Rủi ro cần kiểm tra |
+| :---: | :--- | :--- |
+| 1 | `20261204-product-pending-appraisal.sql` | Cập nhật check constraint `products_status_check` bổ sung `PENDING_APPRAISAL`. |
+| 2 | `20261204-product-reports-admin-audit.sql` | Tạo mới `product_reports` (+ unique partial index `status = 'PENDING'`) và `admin_audit_entries`. |
+| 3 | `20261204-shop-appraisal-approval.sql` | Thêm `stores.appraisal_rejections`, `stores.appraisal_cooldown_until`, `products.verified_appraiser_id`, và constraint `appraisal_assignments_source_type_check` thêm `DIRECT_CLAIM`. |
+| 4 | `20261205-iphone-catalog.sql` | Tạo `catalog_variants`, `catalog_price_observations`, và thêm FK `products(category_id, catalog_variant_key)`. |
+| 5 | `20261206-order-funds.sql` | Tạo bảng `order_funds` (`HELD`/`CAPTURED`/`REFUNDED`) và index `idx_orders_settlement_deadline`. |
+| 6 | `20261206-product-description-size.sql` | Nới cột `products.description` lên `varchar(2000)`. |
+| 7 | `20261206-voucher-redemptions.sql` | Tạo `voucher_redemptions(voucher_id, user_id)` + `checkout_id` UNIQUE và backfill dữ liệu từ `checkout_groups` (ưu tiên đơn đã `PAID` status ordinal `1`). |
+| 8 | `20261206-withdrawal-hardening.sql` | Thêm `withdrawal.version` (khóa lạc quan), gỡ unique cũ trên `idempotency_key` đơn lẻ và thay bằng `uq_withdrawal_wallet_idempotency(wallet_id, idempotency_key)`. |
+| 9 | `20261207-timed-account-locks.sql` | Thêm `users.locked_until`, `user_status_history.locked_until`, và `stores.{blocked_reason, blocked_at, blocked_by, blocked_by_owner_lock}`. |
 
-These scripts cannot be applied safely as an initial baseline. The first script drops and recreates constraints, and the third includes an `UPDATE` plus changes to live constraints. They are not an exhaustive schema history.
+> **Lưu ý Outbox & Notification:** Khi bật `NOTIFICATIONS_OUTBOX_ENABLED=true`, đảm bảo DB đích đã có bảng `notifications` (khớp `NotificationEntity`) và bảng **`notification_outbox`** với đầy đủ cột theo `OutboxRepository` (`id`, `event_id` UNIQUE, `notification_id`, `aggregate_type`, `aggregate_id`, `event_type`, `payload jsonb`, `status`, `retry_count`, `next_attempt_at`, `lock_token`, `locked_until`, `last_error`, `published_at`, `created_at`, `updated_at`).
 
-## Flyway decision
+---
 
-Flyway is a reasonable future migration runner, but it is intentionally not added or enabled here. Adding the runner to this artifact set would auto-discover the existing versioned SQL scripts and attempt to apply them on startup, without a verified schema history or baseline. First obtain a schema-only dump and migration history from the actual RDS database, compare them with all 43 JPA entities and the three scripts, then create a reviewed baseline and a controlled migration rollout.
+## Quyết định về Flyway
 
-Spring Boot 4.1.0's dependency-management line is the right place to select a Flyway version rather than pinning one independently. The downloaded Spring Boot 4.1.0 BOM manages Flyway 12.4.0; the current Spring Boot 4.1 documentation has since advanced to 4.1.3 and lists Flyway 12.11.0. PostgreSQL support is a separate Flyway module. Flyway's current Java API documentation states Java 17+ support, while later Flyway majors may raise that minimum. Recheck the exact Boot BOM and Flyway PostgreSQL module when implementing the runner.
+- Hiện tại dự án cố tình chưa bật Flyway runner để tránh tự động thực thi migration chưa có baseline đối với DB RDS đã tồn tại từ giai đoạn Hibernate `update`.
+- Khi đội ngũ chuyển sang quản lý tự động bằng Flyway trong tương lai:
+  1. Tạo bản dump schema-only từ RDS hiện hành + đối chiếu đủ 48 JPA entities + 4 bảng SQL.
+  2. Chuyển toàn bộ DDL thành `V1__baseline.sql` và đánh dấu baseline kiểm chứng trên staging trước khi bật runner.
 
-## Safe rollout sequence
+---
 
-1. Take and verify an RDS snapshot; restore it into an isolated staging instance.
-2. Capture schema-only DDL, PostgreSQL version, installed extensions, current constraints/indexes, and any existing migration ledger.
-3. Compare the restored schema against the JPA entities and every SQL script. Resolve duplicates, missing values, enum ordinals, table/column naming, and constraint-name differences.
-4. Convert only reviewed changes into ordered migration files. Do not mark existing schema as baselined until the comparison is approved.
-5. Run Flyway `validate` and the migration plan against the restored copy, then test the app with Hibernate `validate`.
-6. Only after staging succeeds, schedule a production change window with a fresh snapshot and an explicit operator-run migration. Keep app startup from applying unreviewed migrations.
+## Quy trình rollout an toàn lên Production
 
-## Connection security
-
-Production profile forces PostgreSQL `sslmode=verify-full`. The production JDBC URL must use the RDS DNS endpoint and the EC2 JVM must trust the current AWS RDS CA chain. Keep credentials outside the repository. No RDS hostname, password, or security group was inspected or changed.
+1. **Snapshot RDS:** Chụp snapshot DB production và khôi phục sang instance staging cô lập.
+2. **Audit schema hiện có:** Export `pg_dump --schema-only`, kiểm tra enum ordinals (`CheckoutGroup.status` lưu ordinal, các enum khác lưu `STRING`), kiểm tra trùng lặp dữ liệu `voucher_redemptions` nếu có checkout cũ trùng mã.
+3. **Áp script theo thứ tự:** Chạy 9 script `deploy/sql/20261204..20261207-*.sql` trên staging (mỗi script bọc `BEGIN; SET LOCAL lock_timeout = '5s'; ... COMMIT;`).
+4. **Kiểm chứng Hibernate Validate:** Khởi động Backend bản mới trỏ vào staging với `SPRING_PROFILES_ACTIVE=prod` (`ddl-auto: validate`) và xác nhận khởi động không báo `SchemaManagementException`.
+5. **Chạy trên Production:** Thực hiện trong change window sau khi xác nhận staging pass 100%, giữ snapshot sẵn sàng quay lui.
