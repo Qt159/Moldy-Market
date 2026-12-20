@@ -48,6 +48,27 @@ public interface AppraisalAssignmentRepository
 
     Optional<AppraisalAssignment> findByIdAndSellerId(UUID id, UUID sellerId);
 
+    /**
+     * Returns true if the given user (identified by their user ID, which is stored in
+     * AppraisalAssignment.appraiserId) has any active assignment for a product whose
+     * listing ID is in the supplied set.  Used at checkout to prevent appraisers from
+     * purchasing products they appraised.
+     *
+     * <p>Statuses CANCELLED are excluded so that a historic cancelled assignment does
+     * not permanently block purchases.</p>
+     */
+    @Query("""
+            SELECT COUNT(a) > 0
+            FROM AppraisalAssignment a
+            JOIN AppraisalRequest r ON r.id = a.appraisalRequestId
+            WHERE a.appraiserId = :appraiserUserId
+              AND r.listingId IN :productIds
+              AND a.status <> com.moldy.moldymarket.appraisal.assignment.enums.AppraisalAssignmentStatus.CANCELLED
+            """)
+    boolean existsActiveAppraisalForProducts(
+            @Param("appraiserUserId") UUID appraiserUserId,
+            @Param("productIds") Collection<UUID> productIds);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM AppraisalAssignment a WHERE a.id = :id")
     Optional<AppraisalAssignment> findByIdForUpdate(@Param("id") UUID id);

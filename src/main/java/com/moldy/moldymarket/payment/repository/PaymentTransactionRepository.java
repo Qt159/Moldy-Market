@@ -22,11 +22,13 @@ public interface PaymentTransactionRepository extends JpaRepository<PaymentTrans
 
     List<PaymentTransaction> findByExternalId(String externalId);
 
+    Optional<PaymentTransaction> findByProviderAndExternalId(String provider, String externalId);
+
     Page<PaymentTransaction> findByMatchStatus(MatchStatus matchStatus, Pageable pageable);
 
     Page<PaymentTransaction> findByMatchStatusIn(Collection<MatchStatus> statuses, Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select pt from PaymentTransaction pt where pt.id = :id")
+    @Query("select t from PaymentTransaction t where t.id = :id")
     Optional<PaymentTransaction> findByIdForUpdate(@Param("id") UUID id);
 }

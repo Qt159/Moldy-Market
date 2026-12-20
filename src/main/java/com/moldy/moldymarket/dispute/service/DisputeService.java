@@ -120,6 +120,17 @@ public class DisputeService {
         return mapDisputeSummaries(disputeRepository.findAllDisputeByBuyerId(user.getId()));
     }
 
+    /**
+     * Returns all disputes where the authenticated user is the seller on the order.
+     * Authorization: only disputes whose {@code sellerId} matches the caller are returned —
+     * the query itself enforces the scope so there is no IDOR risk.
+     */
+    @Transactional(readOnly = true)
+    public List<DisputeSummaryResponse> getAllMyDisputeAsSeller() {
+        var user = currentUser.findCurrentUser();
+        return mapDisputeSummaries(disputeRepository.findAllDisputeBySellerId(user.getId()));
+    }
+
     @Transactional
     public DisputeResponse cancelMyDispute(UUID orderId){
         var order = lockOrder(orderId);

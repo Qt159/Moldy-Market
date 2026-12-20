@@ -29,8 +29,8 @@ public class AuthController {
     private static final String REFRESH_COOKIE_NAME = "moldy_refresh";
     private static final String ADMIN_REFRESH_COOKIE_NAME = "moldy_admin_refresh";
     private static final String AUTH_REQUEST_HEADER = "X-Moldy-Auth";
-    @Value("${security.cookie.same-site:Lax}")
-    private String refreshCookieSameSite = "Lax";
+    @Value("${security.cookie.same-site:None}")
+    private String refreshCookieSameSite = "None";
     private final JwtProperties jwtProperties;
     private final EmailVerificationService emailVerificationService;
 

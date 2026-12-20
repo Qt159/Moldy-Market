@@ -121,6 +121,7 @@ public enum ErrorCode {
     VOUCHER_STORE_MISMATCH("VOUCHER_007", "Voucher belongs to another store", HttpStatus.UNPROCESSABLE_ENTITY),
     VOUCHER_ALREADY_USED("VOUCHER_008", "This account has already used or reserved the voucher", HttpStatus.CONFLICT),
     VOUCHER_OUT_OF_STOCK("VOUCHER_004", "Voucher is out of stock", HttpStatus.UNPROCESSABLE_ENTITY),
+    INVALID_VOUCHER_COMBINATION("VOUCHER_009", "Voucher combination is invalid", HttpStatus.BAD_REQUEST),
 
     // ==================== CATEGORY ====================
 
@@ -179,6 +180,7 @@ public enum ErrorCode {
     CHECKOUT_GROUP_NOT_EXISTED("ORDER_010", "Checkout group is not existed", HttpStatus.NOT_FOUND),
     NOT_ALLOWED_ACCESS_CHECKOUT_GROUP("ORDER_011", "You aren't allowed to access this checkout group", HttpStatus.FORBIDDEN),
     CHECKOUT_OWN_PRODUCT("ORDER_012", "You cannot purchase your own products or products from a store you own or work for", HttpStatus.FORBIDDEN),
+    APPRAISER_CANNOT_BUY_APPRAISED_PRODUCT("ORDER_014", "Appraisers cannot purchase products they have appraised", HttpStatus.FORBIDDEN),
 
     // ==================== OFFER ====================
     OFFER_NOT_ALLOWED("OFF_001", "There must not be allowed offer", HttpStatus.BAD_REQUEST),

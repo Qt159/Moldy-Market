@@ -71,7 +71,7 @@ public class AppraiserApplicationService {
 
         AppraisalRequest request = findRequestById(application.getAppraisalRequestId());
 
-        boolean isSeller = request.isSeller(userId);
+        boolean isSeller = requestService.isSellerSide(request, userId);
 
         if (!isApplicant && !isSeller) {
             throw new AccessDeniedException(
@@ -85,7 +85,7 @@ public class AppraiserApplicationService {
     public Page<AppraiserApplicationResponse> getByRequest(UUID requestId, UUID sellerId, Pageable pageable) {
         AppraisalRequest request = findRequestById(requestId);
 
-        if (!request.isSeller(sellerId)) {
+        if (!requestService.isSellerSide(request, sellerId)) {
             throw new AccessDeniedException(
                     "You are not allowed to view applications for this request"
             );

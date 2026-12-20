@@ -4,9 +4,11 @@ import com.moldy.moldymarket.offer.repository.OfferRepository;
 
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.order.entity.CheckoutVoucher;
 import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
+import com.moldy.moldymarket.order.repository.CheckoutVoucherRepository;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
@@ -17,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -29,6 +32,7 @@ public class CheckoutExpirationService {
     private final ProductRepository productRepository;
     private final VoucherService voucherService;
     private final OfferRepository offerRepository;
+    private final CheckoutVoucherRepository checkoutVoucherRepository;
 
     @Transactional
     public boolean expire(UUID checkoutId, Instant now) {
@@ -86,8 +90,10 @@ public class CheckoutExpirationService {
         checkout.markExpired();
         offerRepository.findAllByCheckoutGroupIdAndProductIdIn(checkoutId, productIds)
                 .forEach(offer -> offer.unlinkCheckoutGroup(checkoutId, now));
-        if (checkout.getVoucherId() != null) {
-            voucherService.releaseReservation(checkout.getVoucherId());
+        List<UUID> voucherIds = checkoutVoucherRepository.findAllByCheckoutGroupId(checkoutId)
+                .stream().map(CheckoutVoucher::getVoucherId).toList();
+        if (!voucherIds.isEmpty()) {
+            voucherService.releaseReservations(voucherIds);
             voucherService.releaseRedemption(checkoutId);
         }
         return true;

@@ -74,9 +74,37 @@ public class PaymentTransaction {
     @Column(name = "received_at", nullable = false, updatable = false)
     Instant receivedAt;
 
+    @Column(name = "reconciliation_required", nullable = false)
+    boolean reconciliationRequired;
+
+    @Column(name = "reconciliation_reason", length = 500)
+    String reconciliationReason;
+
+    @Column(name = "resolved_payment_id")
+    UUID resolvedPaymentId;
+
+    @Column(name = "reconciled_at")
+    Instant reconciledAt;
+
+    @Column(name = "processed", nullable = false)
+    boolean processed;
+
     public void recordMatch(String paymentCode, MatchStatus status){
         this.paymentCode = paymentCode;
         this.matchStatus = status;
+    }
+
+    public void recordOutcome(String referenceCode, MatchStatus status, boolean reconciliationRequired,
+                              String reconciliationReason, UUID resolvedPaymentId) {
+        this.referenceCode = referenceCode;
+        this.matchStatus = status;
+        this.reconciliationRequired = reconciliationRequired;
+        this.reconciliationReason = reconciliationReason;
+        this.resolvedPaymentId = resolvedPaymentId;
+        this.processed = status == MatchStatus.MATCHED || status == MatchStatus.DUPLICATE
+                || status == MatchStatus.IGNORED || status == MatchStatus.LATE
+                || status == MatchStatus.UNMATCHED || status == MatchStatus.INVALID_REFERENCE
+                || status == MatchStatus.ACCOUNT_MISMATCH || status == MatchStatus.AMOUNT_MISMATCH;
     }
 
     @PrePersist

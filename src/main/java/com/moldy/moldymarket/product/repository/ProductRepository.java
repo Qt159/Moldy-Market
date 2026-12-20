@@ -39,4 +39,6 @@ public interface ProductRepository extends JpaRepository<Product, UUID>, JpaSpec
     Optional<Product> findByIdForUpdate(@Param("productId") UUID productId);
 
     Page<Product> findByStatusIn(Collection<ProductStatus> statuses, Pageable pageable);
+
+
 }

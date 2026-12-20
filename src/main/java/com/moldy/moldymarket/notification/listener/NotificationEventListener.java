@@ -21,30 +21,36 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 @Component
 @RequiredArgsConstructor
-@Transactional(propagation = Propagation.MANDATORY)
 public class NotificationEventListener {
     private final NotificationEventFactory factory;
     private final NotificationService notificationService;
     private final OutboxService outboxService;
 
+    @Transactional(propagation = Propagation.REQUIRED)
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)
     public void onOrderCreated(OrderCreatedEvent event) { persist(factory.from(event)); }
 
+    @Transactional(propagation = Propagation.REQUIRED)
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)
     public void onPaymentSucceeded(PaymentCompletedEvent event) { persist(factory.from(event)); }
 
+    @Transactional(propagation = Propagation.REQUIRED)
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)
     public void onAppraisalCompleted(AppraisalReportSubmittedEvent event) { persist(factory.from(event)); }
 
+    @Transactional(propagation = Propagation.REQUIRED)
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)
     public void onDisputeResolved(DisputeStatusChangedEvent event) { persist(factory.from(event)); }
 
+    @Transactional(propagation = Propagation.REQUIRED)
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)
     public void onWithdrawalChanged(WithdrawalChangedEvent event) { persist(factory.from(event)); }
 
+    @Transactional(propagation = Propagation.REQUIRED)
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)
     public void onAccountStatusChanged(UserAccountStatusChangedEvent event) { persist(factory.from(event)); }
 
+    @Transactional(propagation = Propagation.REQUIRED)
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)
     public void onOfferStatusChanged(OfferEvent event) { persist(factory.from(event)); }
 

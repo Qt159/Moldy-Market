@@ -24,5 +24,10 @@ public interface DisputeRepository extends JpaRepository<DisputeRequest, UUID> {
 """)
     List<DisputeRequest> findAllDisputeByBuyerId(@Param("buyerId") UUID buyerId);
 
+    @Query("""
+        select d from DisputeRequest d
+        where d.sellerId = :sellerId
+""")
+    List<DisputeRequest> findAllDisputeBySellerId(@Param("sellerId") UUID sellerId);
 
 }

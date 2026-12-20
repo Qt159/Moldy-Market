@@ -18,7 +18,9 @@ import com.moldy.moldymarket.order.mapper.OrderResponseAssembler;
 import com.moldy.moldymarket.order.repository.OrderRepository;
 import com.moldy.moldymarket.order.repository.OrderSpecifications;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
+import com.moldy.moldymarket.order.repository.CheckoutVoucherRepository;
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
+import com.moldy.moldymarket.order.entity.CheckoutVoucher;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
 import com.moldy.moldymarket.payment.entity.Payment;
@@ -69,6 +71,7 @@ public class OrderService {
     ApplicationEventPublisher applicationEventPublisher;
     VoucherService voucherService;
     OrderFundsService orderFundsService;
+    CheckoutVoucherRepository checkoutVoucherRepository;
 
     @Transactional(readOnly = true)
     public PagedResponse<AdminOrderSummaryResponse> getAdminOrders(OrderStatus status, Pageable requestedPage) {
@@ -264,18 +267,21 @@ public class OrderService {
             locked.checkout().setStatus(CheckoutGroupStatus.CANCELLED);
             locked.payment().setStatus(PaymentStatus.FAILED);
             locked.payment().setUpdatedAt(now);
-            if (locked.checkout().getVoucherId() != null) {
-                voucherService.releaseReservation(locked.checkout().getVoucherId());
+            List<UUID> voucherIds = appliedVoucherIds(locked.checkout().getId());
+            if (!voucherIds.isEmpty()) {
+                voucherService.releaseReservations(voucherIds);
                 voucherService.releaseRedemption(locked.checkout().getId());
             }
         } else {
             CheckoutGroupStatus previousGroupStatus = locked.checkout().getStatus();
             updateCodGroup(locked.checkout(), locked.payment(), now);
             if (previousGroupStatus != CheckoutGroupStatus.CANCELLED
-                    && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED
-                    && locked.checkout().getVoucherId() != null) {
-                voucherService.restoreConsumed(locked.checkout().getVoucherId());
-                voucherService.releaseRedemption(locked.checkout().getId());
+                    && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED) {
+                List<UUID> voucherIds = appliedVoucherIds(locked.checkout().getId());
+                if (!voucherIds.isEmpty()) {
+                    voucherService.restoreConsumedVouchers(voucherIds);
+                    voucherService.releaseRedemption(locked.checkout().getId());
+                }
             }
         }
         return orderResponses.toResponse(order);
@@ -382,10 +388,12 @@ public class OrderService {
             CheckoutGroupStatus previousGroupStatus = locked.checkout().getStatus();
             updateCodGroup(locked.checkout(), locked.payment(), now);
             if (previousGroupStatus != CheckoutGroupStatus.CANCELLED
-                    && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED
-                    && locked.checkout().getVoucherId() != null) {
-                voucherService.restoreConsumed(locked.checkout().getVoucherId());
-                voucherService.releaseRedemption(locked.checkout().getId());
+                    && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED) {
+                List<UUID> voucherIds = appliedVoucherIds(locked.checkout().getId());
+                if (!voucherIds.isEmpty()) {
+                    voucherService.restoreConsumedVouchers(voucherIds);
+                    voucherService.releaseRedemption(locked.checkout().getId());
+                }
             }
             cancelledCount++;
         }
@@ -464,6 +472,11 @@ public class OrderService {
     private void requireBuyer(Order order) {
         if (!order.getBuyerId().equals(currentUser.findCurrentUser().getId()))
             throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
+    }
+
+    private List<UUID> appliedVoucherIds(UUID checkoutId) {
+        return checkoutVoucherRepository.findAllByCheckoutGroupId(checkoutId)
+                .stream().map(CheckoutVoucher::getVoucherId).toList();
     }
 
     private List<UUID> productIds(List<Order> orders) {
