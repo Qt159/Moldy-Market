@@ -177,20 +177,65 @@ public class OrderService {
     public OrderResponse confirmOrder(UUID orderId) {
         var locked = lockOrder(orderId);
         var order = locked.order();
+        var payment = locked.payment();
+
         UUID userId = currentUser.findCurrentUser().getId();
+
+        // 1. Validate seller ownership or store permission.
         boolean isOwner = order.getStoreId() == null
                 ? order.getSellerId().equals(userId)
-                : storeAccessGuard.hasStorePermission(order.getStoreId(), userId, PermissionConstants.ORDER_PROCESS);
-        if (!isOwner) throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
-        if (locked.payment().getMethod() != PaymentMethod.COD) throw invalidState();
-        if (order.getStatus() == OrderStatus.CONFIRMED) return orderResponses.toResponse(order);
-        if (order.getStatus() != OrderStatus.PENDING_CONFIRMED) throw invalidState();
+                : storeAccessGuard.hasStorePermission(
+                order.getStoreId(),
+                userId,
+                PermissionConstants.ORDER_PROCESS
+        );
+
+        if (!isOwner) {
+            throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
+        }
+
+        // 2. Validate payment method and payment status.
+        boolean isCod = payment.getMethod() == PaymentMethod.COD
+                && payment.getStatus() == PaymentStatus.PENDING;
+
+        boolean isPaidOnline =
+                payment.getMethod() == PaymentMethod.ONLINE_BANKING
+                        && hasConfirmedPayment(locked);
+
+        if (!isCod && !isPaidOnline) {
+            throw invalidState();
+        }
+
+        // 3. Idempotency: avoid confirming the same order twice.
+        if (order.getStatus() == OrderStatus.CONFIRMED) {
+            return orderResponses.toResponse(order);
+        }
+
+        // 4. Only orders awaiting seller confirmation are eligible.
+        if (order.getStatus() != OrderStatus.PENDING_CONFIRMED) {
+            throw invalidState();
+        }
+
+        // 5. Confirm the order.
         OrderStatus oldStatus = order.getStatus();
+        Instant now = Instant.now();
+
         order.setStatus(OrderStatus.CONFIRMED);
-        order.setConfirmedAt(Instant.now());
-        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
-                order.getId(), order.getBuyerId(), order.getSellerId(), null,
-                oldStatus, OrderStatus.CONFIRMED));
+        order.setConfirmedAt(now);
+        order.setUpdatedAt(now);
+
+        // 6. Publish order status change event.
+        applicationEventPublisher.publishEvent(
+                new OrderStatusChangedEvent(
+                        order.getId(),
+                        order.getBuyerId(),
+                        order.getSellerId(),
+                        null,
+                        oldStatus,
+                        OrderStatus.CONFIRMED
+                )
+        );
+
         return orderResponses.toResponse(order);
     }
 

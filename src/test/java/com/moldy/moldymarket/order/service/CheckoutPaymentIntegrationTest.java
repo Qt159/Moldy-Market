@@ -151,8 +151,13 @@ class CheckoutPaymentIntegrationTest {
         SecurityContextHolder.clearContext();
         tx.executeWithoutResult(status->{
             if(!checkoutIds.isEmpty()) {
-                em.createNativeQuery("delete from voucher_redemptions where checkout_id in (:ids)")
-                        .setParameter("ids", checkoutIds).executeUpdate();
+                for (UUID checkoutId : checkoutIds) {
+                    em.createNativeQuery(
+                                    "DELETE FROM voucher_redemptions WHERE checkout_id = ?1"
+                            )
+                            .setParameter(1, checkoutId)
+                            .executeUpdate();
+                }
                 delete("delete from DisputeRequest d where d.orderId in (select o.id from Order o where o.checkoutGroup.id in :ids)", checkoutIds);
                 delete("delete from OrderFunds f where f.orderId in (select o.id from Order o where o.checkoutGroup.id in :ids)", checkoutIds);
                 delete("delete from Payment p where p.checkoutGroupId in :ids",checkoutIds);
@@ -173,7 +178,7 @@ class CheckoutPaymentIntegrationTest {
         });
     }
 
-    @Test void onlinePaymentConfirmsBothOrdersAndKeepsUnselectedCartItems() {
+    @Test void  onlinePaymentWaitsForBothSellersAndKeepsUnselectedCartItems() {
         var checkout=create(PaymentMethod.ONLINE_BANKING,productIds.subList(0,2));
         assertThat(checkout.orders()).hasSize(2);
         assertThat(checkout.paymentResponse().paymentStatus()).isEqualTo("PENDING");
@@ -259,8 +264,18 @@ class CheckoutPaymentIntegrationTest {
 
     @Test void lateMoneyIsRetainedForReconciliationWithoutSellingOrRemovingCart() {
         var checkout=create(PaymentMethod.ONLINE_BANKING,List.of(productIds.get(0)));
-        tx.executeWithoutResult(status->em.createNativeQuery("update checkout_groups set expired_at=:deadline where id=:id")
-                .setParameter("deadline",Instant.now().minusSeconds(1)).setParameter("id",checkout.id()).executeUpdate());
+        tx.executeWithoutResult(status -> {
+            int updated = em.createNativeQuery("""
+            UPDATE checkout_groups
+            SET expired_at = ?1
+            WHERE id = ?2
+            """)
+                    .setParameter(1, Instant.now().minusSeconds(1))
+                    .setParameter(2, checkout.id())
+                    .executeUpdate();
+
+            assertThat(updated).isEqualTo(1);
+        });
         var incoming=incoming(checkout.id()); transferService.process(incoming);
         tx.executeWithoutResult(status->{
             assertThat(em.find(CheckoutGroup.class,checkout.id()).getStatus()).isEqualTo(CheckoutGroupStatus.EXPIRED);
@@ -402,16 +417,255 @@ class CheckoutPaymentIntegrationTest {
         assertThat(balance(buyerId)).isZero();
     }
 
-    private UUID completePaidOnlineOrder() {
-        var checkout = create(PaymentMethod.ONLINE_BANKING, List.of(productIds.get(0)));
-        transferService.process(incoming(checkout.id()));
+    @Test
+    void sellerCanConfirmPaidOnlineOrder() {
+        var checkout = create(
+                PaymentMethod.ONLINE_BANKING,
+                List.of(productIds.get(0))
+        );
+
         UUID orderId = checkout.orders().get(0).id();
+        transferService.process(incoming(checkout.id()));
+
+        assertThat(orderStatus(orderId))
+                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+
+        Instant originalPaidAt = tx.execute(status ->
+                em.find(Order.class, orderId).getPaidAt()
+        );
+
+        assertThat(originalPaidAt).isNotNull();
+
+        authenticate(sellerEmail, "USER");
+
+        orders.confirmOrder(orderId);
+
+        tx.executeWithoutResult(status -> {
+            var order = em.find(Order.class, orderId);
+
+            assertThat(order.getStatus())
+                    .isEqualTo(OrderStatus.CONFIRMED);
+
+            assertThat(order.getConfirmedAt()).isNotNull();
+
+            assertThat(order.getPaidAt())
+                    .isEqualTo(originalPaidAt);
+
+            var funds = fundsRepository.findById(orderId)
+                    .orElseThrow();
+
+            assertThat(funds.getState())
+                    .isEqualTo(OrderFunds.State.HELD);
+        });
+    }
+
+    @Test
+    void sellerCannotConfirmUnpaidOnlineOrder() {
+        var checkout = create(
+                PaymentMethod.ONLINE_BANKING,
+                List.of(productIds.get(0))
+        );
+
+        UUID orderId = checkout.orders().get(0).id();
+
+        authenticate(sellerEmail, "USER");
+
+        assertThatThrownBy(() -> orders.confirmOrder(orderId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_ORDER_STATE
+                );
+
+        assertThat(orderStatus(orderId))
+                .isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
+
+    @Test
+    void anotherSellerCannotConfirmPaidOnlineOrder() {
+        var checkout = create(
+                PaymentMethod.ONLINE_BANKING,
+                List.of(productIds.get(0))
+        );
+
+        UUID orderId = checkout.orders().get(0).id();
+
+        transferService.process(incoming(checkout.id()));
+
+        authenticate(otherSellerEmail, "USER");
+
+        assertThatThrownBy(() -> orders.confirmOrder(orderId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.ORDER_NOT_EXISTED
+                );
+
+        assertThat(orderStatus(orderId))
+                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+    }
+
+    @Test
+    void adminCannotShipBeforeSellerConfirmation() {
+        var checkout = create(
+                PaymentMethod.ONLINE_BANKING,
+                List.of(productIds.get(0))
+        );
+
+        UUID orderId = checkout.orders().get(0).id();
+
+        transferService.process(incoming(checkout.id()));
+
         authenticate(buyerEmail, "ADMIN");
+
+        assertThatThrownBy(() -> orders.startShipping(orderId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_ORDER_STATE
+                );
+
+        assertThat(orderStatus(orderId))
+                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+    }
+
+    @Test
+    void repeatedSellerConfirmationIsIdempotent() {
+        var checkout = create(
+                PaymentMethod.ONLINE_BANKING,
+                List.of(productIds.get(0))
+        );
+
+        UUID orderId = checkout.orders().get(0).id();
+
+        transferService.process(incoming(checkout.id()));
+
+        authenticate(sellerEmail, "USER");
+
+        orders.confirmOrder(orderId);
+
+        Instant firstConfirmedAt = tx.execute(status ->
+                em.find(Order.class, orderId).getConfirmedAt()
+        );
+
+        assertThat(firstConfirmedAt).isNotNull();
+
+        orders.confirmOrder(orderId);
+
+        tx.executeWithoutResult(status -> {
+            var order = em.find(Order.class, orderId);
+
+            assertThat(order.getStatus())
+                    .isEqualTo(OrderStatus.CONFIRMED);
+
+            assertThat(order.getConfirmedAt())
+                    .isEqualTo(firstConfirmedAt);
+
+            var funds = fundsRepository.findById(orderId)
+                    .orElseThrow();
+
+            assertThat(funds.getState())
+                    .isEqualTo(OrderFunds.State.HELD);
+        });
+    }
+
+    @Test
+    void multipleSellersConfirmOnlineOrdersIndependently() {
+        var checkout = create(
+                PaymentMethod.ONLINE_BANKING,
+                productIds.subList(0, 2)
+        );
+
+        transferService.process(incoming(checkout.id()));
+
+        UUID firstOrderId = checkout.orders().stream()
+                .filter(order -> sellerId.equals(order.sellerId()))
+                .findFirst()
+                .orElseThrow()
+                .id();
+
+        UUID secondOrderId = checkout.orders().stream()
+                .filter(order -> otherSellerId.equals(order.sellerId()))
+                .findFirst()
+                .orElseThrow()
+                .id();
+
+        // Both orders initially wait for confirmation.
+        assertThat(orderStatus(firstOrderId))
+                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+
+        assertThat(orderStatus(secondOrderId))
+                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+
+        // Seller A confirms their own order.
+        authenticate(sellerEmail, "USER");
+
+        orders.confirmOrder(firstOrderId);
+
+        assertThat(orderStatus(firstOrderId))
+                .isEqualTo(OrderStatus.CONFIRMED);
+
+        // Seller B's order must remain unchanged.
+        assertThat(orderStatus(secondOrderId))
+                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+
+        // Seller B confirms their own order.
+        authenticate(otherSellerEmail, "USER");
+
+        orders.confirmOrder(secondOrderId);
+
+        assertThat(orderStatus(secondOrderId))
+                .isEqualTo(OrderStatus.CONFIRMED);
+
+        // Both payments remain held independently.
+        tx.executeWithoutResult(status -> {
+            for (UUID orderId : List.of(firstOrderId, secondOrderId)) {
+                var funds = fundsRepository.findById(orderId)
+                        .orElseThrow();
+
+                assertThat(funds.getState())
+                        .isEqualTo(OrderFunds.State.HELD);
+            }
+        });
+    }
+
+    private UUID completePaidOnlineOrder() {
+        var checkout = create(
+                PaymentMethod.ONLINE_BANKING,
+                List.of(productIds.get(0))
+        );
+
+        // 1. Buyer completes online payment.
+        transferService.process(incoming(checkout.id()));
+
+        UUID orderId = checkout.orders().get(0).id();
+
+        assertThat(orderStatus(orderId))
+                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+
+        // 2. Seller confirms the paid order.
+        authenticate(sellerEmail, "USER");
+        orders.confirmOrder(orderId);
+
+        assertThat(orderStatus(orderId))
+                .isEqualTo(OrderStatus.CONFIRMED);
+
+        // 3. Admin processes shipping and delivery.
+        authenticate(buyerEmail, "ADMIN");
+
         orders.startShipping(orderId);
         orders.markDelivered(orderId);
-        assertThat(orderStatus(orderId)).isEqualTo(OrderStatus.DELIVERED);
+
+        assertThat(orderStatus(orderId))
+                .isEqualTo(OrderStatus.DELIVERED);
+
+        // 4. Buyer confirms receipt.
         authenticate(buyerEmail, "USER");
         orders.confirmReceivedByBuyer(orderId);
+
+        assertThat(orderStatus(orderId))
+                .isEqualTo(OrderStatus.COMPLETED);
+
         return orderId;
     }
 
@@ -545,12 +799,32 @@ class CheckoutPaymentIntegrationTest {
         return new IncomingTransfer("sepay",externalId,Instant.now(),"test-account","test-bank",null,code,null,code,TransferType.IN,amount,null,"{}");
     }
     private void assertPaid(UUID checkoutId) {
-        tx.executeWithoutResult(status->{
-            var group=em.find(CheckoutGroup.class,checkoutId);
-            assertThat(group.getStatus()).isEqualTo(CheckoutGroupStatus.PAID);
-            assertThat(group.getOrders()).allMatch(order->order.getStatus()==OrderStatus.CONFIRMED && order.getPaidAt()!=null);
-            assertThat(em.find(Product.class,productIds.get(0)).getStatus()).isEqualTo(ProductStatus.SOLD);
-            assertThat(em.find(Product.class,productIds.get(1)).getStatus()).isEqualTo(ProductStatus.SOLD);
+        tx.executeWithoutResult(status -> {
+            var group = em.find(CheckoutGroup.class, checkoutId);
+
+            // Checkout payment is successful.
+            assertThat(group.getStatus())
+                    .isEqualTo(CheckoutGroupStatus.PAID);
+
+            // Every order waits for its own seller.
+            assertThat(group.getOrders())
+                    .isNotEmpty()
+                    .allSatisfy(order -> {
+                        assertThat(order.getStatus())
+                                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+
+                        assertThat(order.getPaidAt()).isNotNull();
+                        assertThat(order.getConfirmedAt()).isNull();
+                    });
+
+            // Products remain sold after successful payment.
+            assertThat(em.find(Product.class, productIds.get(0))
+                    .getStatus())
+                    .isEqualTo(ProductStatus.SOLD);
+
+            assertThat(em.find(Product.class, productIds.get(1))
+                    .getStatus())
+                    .isEqualTo(ProductStatus.SOLD);
         });
     }
     private List<UUID> cartProducts() {

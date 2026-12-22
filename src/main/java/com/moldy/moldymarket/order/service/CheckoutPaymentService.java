@@ -65,14 +65,26 @@ public class CheckoutPaymentService {
         }
         for (var order : checkout.getOrders()) {
             OrderStatus oldStatus = order.getStatus();
-            order.setStatus(OrderStatus.CONFIRMED);
+
+            // Payment succeeded. Wait for seller confirmation.
+            order.setStatus(OrderStatus.PENDING_CONFIRMED);
             order.setPaidAt(paidAt);
-            order.setConfirmedAt(paidAt);
+            order.setConfirmedAt(null);
             order.setUpdatedAt(paidAt);
+
+            // Hold the collected payment until settlement.
             orderFundsService.recordCollectedPayment(order);
-            applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
-                    order.getId(), order.getBuyerId(), order.getSellerId(), null,
-                    oldStatus, OrderStatus.CONFIRMED));
+
+            applicationEventPublisher.publishEvent(
+                    new OrderStatusChangedEvent(
+                            order.getId(),
+                            order.getBuyerId(),
+                            order.getSellerId(),
+                            null,
+                            oldStatus,
+                            OrderStatus.PENDING_CONFIRMED
+                    )
+            );
         }
         checkout.markPaid();
         List<UUID> voucherIds = checkoutVoucherRepository.findAllByCheckoutGroupId(checkoutId)

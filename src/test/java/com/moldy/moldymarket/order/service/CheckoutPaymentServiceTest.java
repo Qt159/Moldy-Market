@@ -1,10 +1,13 @@
 package com.moldy.moldymarket.order.service;
 
 import com.moldy.moldymarket.cart.service.CartService;
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.order.entity.*;
 import com.moldy.moldymarket.order.enums.*;
 import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
+import com.moldy.moldymarket.order.repository.CheckoutVoucherRepository;
 import com.moldy.moldymarket.payment.entity.Payment;
 import com.moldy.moldymarket.payment.enums.*;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
@@ -33,7 +36,11 @@ class CheckoutPaymentServiceTest {
     @Mock ApplicationEventPublisher applicationEventPublisher;
     @Mock VoucherService voucherService;
     @Mock OrderFundsService orderFundsService;
+    @Mock
+    CheckoutVoucherRepository checkoutVoucherRepository;
     @InjectMocks CheckoutPaymentService service;
+
+
     UUID checkoutId=UUID.randomUUID(), buyerId=UUID.randomUUID(), productId=UUID.randomUUID();
     Instant paidAt=Instant.now(), deadline=paidAt.plusSeconds(60);
     CheckoutGroup checkout;
@@ -41,49 +48,169 @@ class CheckoutPaymentServiceTest {
     Payment payment;
     Product product;
 
-    @BeforeEach void setUp() {
-        checkout=CheckoutGroup.builder().buyerId(buyerId).expiredAt(deadline).totalAmount(BigDecimal.TEN).build();
-        ReflectionTestUtils.setField(checkout,"id",checkoutId);
-        order=Order.builder().buyerId(buyerId).status(OrderStatus.PENDING_PAYMENT).build();
-        order.addOrderItem(OrderItem.builder().productId(productId).quantity(1).build());
+    @BeforeEach
+    void setUp() {
+        service = new CheckoutPaymentService(
+                checkouts,
+                payments,
+                products,
+                carts,
+                applicationEventPublisher,
+                voucherService,
+                orderFundsService,
+                checkoutVoucherRepository
+        );
+
+        checkout = CheckoutGroup.builder()
+                .buyerId(buyerId)
+                .expiredAt(deadline)
+                .totalAmount(BigDecimal.TEN)
+                .build();
+
+        ReflectionTestUtils.setField(checkout, "id", checkoutId);
+
+        order = Order.builder()
+                .buyerId(buyerId)
+                .status(OrderStatus.PENDING_PAYMENT)
+                .build();
+
+        order.addOrderItem(
+                OrderItem.builder()
+                        .productId(productId)
+                        .quantity(1)
+                        .build()
+        );
+
         checkout.addOrder(order);
-        payment=Payment.builder().checkoutGroupId(checkoutId).payerId(buyerId).amount(BigDecimal.TEN)
-                .method(PaymentMethod.ONLINE_BANKING).expiredAt(deadline).build();
-        payment.setStatus(PaymentStatus.SUCCESSFUL); payment.setPaidAt(paidAt);
-        product=new Product(UUID.randomUUID(),null,UUID.randomUUID(),"Book","Book",BigDecimal.TEN,
-                ProductCondition.USED,PricingStrategy.SELLER_SET,List.of(),Map.of());
-        product.reserveForCheckout(checkoutId,deadline,paidAt.minusSeconds(10));
-        lenient().when(checkouts.findByIdForUpdate(checkoutId)).thenReturn(Optional.of(checkout));
-        lenient().when(payments.findByCheckoutGroupIdForUpdate(checkoutId)).thenReturn(Optional.of(payment));
+
+        payment = Payment.builder()
+                .checkoutGroupId(checkoutId)
+                .payerId(buyerId)
+                .amount(BigDecimal.TEN)
+                .method(PaymentMethod.ONLINE_BANKING)
+                .expiredAt(deadline)
+                .build();
+
+        payment.setStatus(PaymentStatus.SUCCESSFUL);
+        payment.setPaidAt(paidAt);
+
+        product = new Product(
+                UUID.randomUUID(),
+                null,
+                UUID.randomUUID(),
+                "Book",
+                "Book",
+                BigDecimal.TEN,
+                ProductCondition.USED,
+                PricingStrategy.SELLER_SET,
+                List.of(),
+                Map.of()
+        );
+
+        product.reserveForCheckout(
+                checkoutId,
+                deadline,
+                paidAt.minusSeconds(10)
+        );
+
+        lenient().when(checkouts.findByIdForUpdate(checkoutId))
+                .thenReturn(Optional.of(checkout));
+
+        lenient().when(payments.findByCheckoutGroupIdForUpdate(checkoutId))
+                .thenReturn(Optional.of(payment));
+
+        lenient().when(
+                checkoutVoucherRepository.findAllByCheckoutGroupId(checkoutId)
+        ).thenReturn(List.of());
     }
 
-    @Test void confirmsOnlineOrderSellsProductAndRemovesOnlyStoredItems() {
-        when(products.findByIdForUpdate(productId)).thenReturn(Optional.of(product));
+    @Test
+    void onlinePaymentShouldWaitForSellerConfirmation() {
+        when(products.findByIdForUpdate(productId))
+                .thenReturn(Optional.of(product));
+
         service.confirmOnline(checkoutId);
-        assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.PAID);
-        assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
-        assertThat(order.getConfirmedAt()).isEqualTo(paidAt);
+
+        // Checkout is successfully paid.
+        assertThat(checkout.getStatus())
+                .isEqualTo(CheckoutGroupStatus.PAID);
+
+        // Order must wait for seller confirmation.
+        assertThat(order.getStatus())
+                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+
+        assertThat(order.getConfirmedAt()).isNull();
         assertThat(order.getPaidAt()).isEqualTo(paidAt);
-        assertThat(product.getStatus()).isEqualTo(ProductStatus.SOLD);
+
+        // Product is already purchased.
+        assertThat(product.getStatus())
+                .isEqualTo(ProductStatus.SOLD);
+
         assertThat(product.getReservedCheckoutId()).isNull();
+
+        // Payment must still be held.
         verify(orderFundsService).recordCollectedPayment(order);
-        verify(carts).removePurchasedItems(buyerId,List.of(productId));
-        verify(applicationEventPublisher).publishEvent(any(OrderStatusChangedEvent.class));
-        var locks=inOrder(checkouts,payments,products,carts);
+
+        // Purchased items must be removed from the cart.
+        verify(carts).removePurchasedItems(
+                buyerId,
+                List.of(productId)
+        );
+
+        verify(applicationEventPublisher)
+                .publishEvent(any(OrderStatusChangedEvent.class));
+
+        var locks = inOrder(
+                checkouts,
+                payments,
+                products,
+                carts
+        );
+
         locks.verify(checkouts).findByIdForUpdate(checkoutId);
-        locks.verify(payments).findByCheckoutGroupIdForUpdate(checkoutId);
+        locks.verify(payments)
+                .findByCheckoutGroupIdForUpdate(checkoutId);
         locks.verify(products).findByIdForUpdate(productId);
-        locks.verify(carts).removePurchasedItems(buyerId,List.of(productId));
+        locks.verify(carts)
+                .removePurchasedItems(buyerId, List.of(productId));
     }
     @Test void repeatedSuccessfulNotificationDoesNotRemoveTheCartTwice() {
         checkout.setStatus(CheckoutGroupStatus.PAID);
         service.confirmOnline(checkoutId);
         verifyNoInteractions(products,carts,orderFundsService);
     }
-    @Test void pendingPaymentCannotConfirmAnOrder() {
-        payment.setStatus(PaymentStatus.PENDING);
-        assertThatThrownBy(()->service.confirmOnline(checkoutId)).isInstanceOf(RuntimeException.class);
-        verifyNoInteractions(products,carts);
+    @Test
+    void pendingPaymentCannotConfirmAnOrder() {
+        Payment pendingPayment = Payment.builder()
+                .checkoutGroupId(checkoutId)
+                .payerId(buyerId)
+                .amount(BigDecimal.TEN)
+                .method(PaymentMethod.ONLINE_BANKING)
+                .expiredAt(deadline)
+                .build();
+
+        when(payments.findByCheckoutGroupIdForUpdate(checkoutId))
+                .thenReturn(Optional.of(pendingPayment));
+
+        assertThat(pendingPayment.getStatus())
+                .isEqualTo(PaymentStatus.PENDING);
+
+        assertThatThrownBy(() -> service.confirmOnline(checkoutId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_ORDER_STATE
+                );
+
+        assertThat(order.getStatus())
+                .isEqualTo(OrderStatus.PENDING_PAYMENT);
+
+        verifyNoInteractions(
+                products,
+                carts,
+                orderFundsService,
+                voucherService
+        );
     }
     @Test void codCannotUseTheOnlineListener() {
         payment.setMethod(PaymentMethod.COD);
@@ -102,17 +229,48 @@ class CheckoutPaymentServiceTest {
         assertThatThrownBy(()->service.confirmOnline(checkoutId)).isInstanceOf(RuntimeException.class);
         verifyNoInteractions(carts);
     }
-    @Test void aCartFailureMustPropagateToRollBackThePaymentTransaction() {
-        when(products.findByIdForUpdate(productId)).thenReturn(Optional.of(product));
-        doThrow(new IllegalStateException("Cart write failed")).when(carts).removePurchasedItems(buyerId,List.of(productId));
-        assertThatThrownBy(()->service.confirmOnline(checkoutId)).hasMessage("Cart write failed");
+    @Test
+    void aCartFailureMustPropagateToRollBackThePaymentTransaction() {
+        when(products.findByIdForUpdate(productId))
+                .thenReturn(Optional.of(product));
+
+        doThrow(new IllegalStateException("Cart write failed"))
+                .when(carts)
+                .removePurchasedItems(buyerId, List.of(productId));
+
+        assertThatThrownBy(() -> service.confirmOnline(checkoutId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Cart write failed");
     }
-    @Test void finalizesVoucherReservationWhenOnlineCheckoutUsesVoucher() {
+    @Test
+    void finalizesVoucherReservationWhenOnlineCheckoutUsesVoucher() {
         UUID voucherId = UUID.randomUUID();
-        checkout.setVoucherId(voucherId);
-        when(products.findByIdForUpdate(productId)).thenReturn(Optional.of(product));
+
+        CheckoutVoucher checkoutVoucher = mock(CheckoutVoucher.class);
+
+        when(checkoutVoucher.getVoucherId())
+                .thenReturn(voucherId);
+
+        when(checkoutVoucherRepository.findAllByCheckoutGroupId(checkoutId))
+                .thenReturn(List.of(checkoutVoucher));
+
+        when(products.findByIdForUpdate(productId))
+                .thenReturn(Optional.of(product));
+
         service.confirmOnline(checkoutId);
-        verify(voucherService).finalizeReservation(voucherId);
+
+        verify(voucherService)
+                .finalizeReservations(List.of(voucherId));
+
+        assertThat(checkout.getStatus())
+                .isEqualTo(CheckoutGroupStatus.PAID);
+
+        assertThat(order.getStatus())
+                .isEqualTo(OrderStatus.PENDING_CONFIRMED);
+
+        assertThat(order.getConfirmedAt()).isNull();
+
+        assertThat(order.getPaidAt()).isEqualTo(paidAt);
     }
     @Test void preservesTheOrdinalEncodingOfExistingDatabaseRows() {
         assertThat(OrderStatus.CONFIRMED.ordinal()).isEqualTo(1);
