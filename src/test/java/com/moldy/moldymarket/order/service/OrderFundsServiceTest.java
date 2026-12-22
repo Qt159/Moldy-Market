@@ -4,12 +4,19 @@ import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
+import com.moldy.moldymarket.order.entity.CheckoutGroup;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderFunds;
+import com.moldy.moldymarket.order.enums.CancelReasonCode;
+import com.moldy.moldymarket.order.enums.CancelledBy;
+import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.event.SellerSettlementCompletedEvent;
 import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.order.repository.OrderRepository;
+import com.moldy.moldymarket.payment.entity.Payment;
+import com.moldy.moldymarket.payment.enums.PaymentMethod;
+import com.moldy.moldymarket.payment.enums.PaymentStatus;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.moldymarket.wallet.enums.EvidenceKind;
@@ -429,4 +436,412 @@ class OrderFundsServiceTest {
         );
     }
 
+    @Test
+    @DisplayName("Should refund held funds when seller cancels a paid online order")
+    void refundSellerCancelledOrder_success() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(fundsRepository.findByOrderIdForUpdate(orderId))
+                .thenReturn(Optional.of(funds));
+
+        service.refundSellerCancelledOrder(orderId, payment);
+
+        assertThat(funds.getState())
+                .isEqualTo(OrderFunds.State.REFUNDED);
+
+        assertThat(funds.getSettledAt()).isNotNull();
+
+        assertThat(order.getStatus())
+                .isEqualTo(OrderStatus.CANCELLED);
+
+        assertThat(order.getCancelledBy())
+                .isEqualTo(CancelledBy.SELLER);
+
+        assertThat(payment.getStatus())
+                .isEqualTo(PaymentStatus.SUCCESSFUL);
+
+        verify(walletService).creditSellerCancellationRefund(
+                order.getBuyerId(),
+                orderId,
+                order.getOrderCode(),
+                new BigDecimal("500000.00")
+        );
+
+        verifyNoInteractions(
+                transferEvidenceService,
+                fileStorageService
+        );
+    }
+
+    @Test
+    @DisplayName("Should not refund the same cancelled order twice")
+    void refundSellerCancelledOrder_isIdempotent() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(fundsRepository.findByOrderIdForUpdate(orderId))
+                .thenReturn(Optional.of(funds));
+
+        service.refundSellerCancelledOrder(orderId, payment);
+
+        Instant firstRefundTime = funds.getSettledAt();
+
+        service.refundSellerCancelledOrder(orderId, payment);
+
+        assertThat(funds.getState())
+                .isEqualTo(OrderFunds.State.REFUNDED);
+
+        assertThat(funds.getSettledAt())
+                .isEqualTo(firstRefundTime);
+
+        verify(walletService, times(1))
+                .creditSellerCancellationRefund(
+                        order.getBuyerId(),
+                        orderId,
+                        order.getOrderCode(),
+                        new BigDecimal("500000.00")
+                );
+    }
+
+    @Test
+    @DisplayName("Should reject wallet refund for a COD cancellation")
+    void refundSellerCancelledOrder_rejectsCod() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        payment.setMethod(PaymentMethod.COD);
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        assertThatThrownBy(() ->
+                service.refundSellerCancelledOrder(orderId, payment)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_ORDER_STATE
+                );
+
+        assertThat(funds.getState())
+                .isEqualTo(OrderFunds.State.HELD);
+
+        verifyNoInteractions(
+                walletService,
+                fundsRepository
+        );
+    }
+
+    @Test
+    @DisplayName("Should reject refund when online payment is pending")
+    void refundSellerCancelledOrder_rejectsPendingPayment() {
+        prepareSellerCancelledOnlineOrder();
+
+        Payment pendingPayment = Payment.builder()
+                .checkoutGroupId(order.getCheckoutGroup().getId())
+                .payerId(order.getBuyerId())
+                .amount(order.getTotalAmount())
+                .method(PaymentMethod.ONLINE_BANKING)
+                .expiredAt(now.plusSeconds(600))
+                .build();
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        assertThatThrownBy(() ->
+                service.refundSellerCancelledOrder(
+                        orderId,
+                        pendingPayment
+                )
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_ORDER_STATE
+                );
+
+        verifyNoInteractions(
+                walletService,
+                fundsRepository
+        );
+    }
+
+    @Test
+    @DisplayName("Should require reconciliation when order funds are missing")
+    void refundSellerCancelledOrder_rejectsMissingFunds() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(fundsRepository.findByOrderIdForUpdate(orderId))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() ->
+                service.refundSellerCancelledOrder(orderId, payment)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+                );
+
+        verifyNoInteractions(walletService);
+    }
+
+
+    @Test
+    @DisplayName("Should reject refund when seller already received the payout")
+    void refundSellerCancelledOrder_rejectsCapturedFunds() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        funds.capture(now);
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(fundsRepository.findByOrderIdForUpdate(orderId))
+                .thenReturn(Optional.of(funds));
+
+        assertThatThrownBy(() ->
+                service.refundSellerCancelledOrder(orderId, payment)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_ESCROW_STATE
+                );
+
+        assertThat(funds.getState())
+                .isEqualTo(OrderFunds.State.CAPTURED);
+
+        verifyNoInteractions(walletService);
+    }
+
+    @Test
+    @DisplayName("Should reject refund when funds are awaiting bank transfer")
+    void refundSellerCancelledOrder_rejectsPendingBankTransfer() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        funds.requestBankTransfer(
+                "MB Bank",
+                "0123456789",
+                "TEST SELLER",
+                now
+        );
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(fundsRepository.findByOrderIdForUpdate(orderId))
+                .thenReturn(Optional.of(funds));
+
+        assertThatThrownBy(() ->
+                service.refundSellerCancelledOrder(orderId, payment)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_ESCROW_STATE
+                );
+
+        assertThat(funds.getState())
+                .isEqualTo(OrderFunds.State.PENDING_BANK_TRANSFER);
+
+        verifyNoInteractions(walletService);
+    }
+
+    @Test
+    @DisplayName("Refunded seller-cancelled order must never be settled")
+    void refundSellerCancelledOrder_preventsFutureSettlement() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(fundsRepository.findByOrderIdForUpdate(orderId))
+                .thenReturn(Optional.of(funds));
+
+        service.refundSellerCancelledOrder(orderId, payment);
+
+        // Simulate the settlement scheduler running later.
+        service.releaseIfDue(
+                orderId,
+                now.plusSeconds(864000)
+        );
+
+        assertThat(funds.getState())
+                .isEqualTo(OrderFunds.State.REFUNDED);
+
+        assertThat(order.getStatus())
+                .isEqualTo(OrderStatus.CANCELLED);
+
+        verify(walletService, times(1))
+                .creditSellerCancellationRefund(
+                        order.getBuyerId(),
+                        orderId,
+                        order.getOrderCode(),
+                        new BigDecimal("500000.00")
+                );
+
+        verify(walletService, never())
+                .creditSellerPayout(
+                        any(),
+                        any(),
+                        any(),
+                        any()
+                );
+
+        verifyNoInteractions(
+                userRepository,
+                transferEvidenceService,
+                fileStorageService
+        );
+    }
+
+    @Test
+    @DisplayName("Should reject refund when recorded funds differ from order total")
+    void refundSellerCancelledOrder_rejectsInconsistentAmount() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        OrderFunds inconsistentFunds = new OrderFunds(
+                orderId,
+                new BigDecimal("900000.00"),
+                now.minusSeconds(60)
+        );
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(fundsRepository.findByOrderIdForUpdate(orderId))
+                .thenReturn(Optional.of(inconsistentFunds));
+
+        assertThatThrownBy(() ->
+                service.refundSellerCancelledOrder(orderId, payment)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+                );
+
+        assertThat(inconsistentFunds.getState())
+                .isEqualTo(OrderFunds.State.HELD);
+
+        verifyNoInteractions(walletService);
+    }
+
+    @Test
+    @DisplayName("Should refund only the cancelled order amount in a multi-seller checkout")
+    void refundSellerCancelledOrder_refundsOnlyIndividualOrderAmount() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        // The entire checkout costs 1,500,000 VND.
+        payment.setAmount(new BigDecimal("1500000.00"));
+
+        order.getCheckoutGroup()
+                .setTotalAmount(new BigDecimal("1500000.00"));
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(fundsRepository.findByOrderIdForUpdate(orderId))
+                .thenReturn(Optional.of(funds));
+
+        service.refundSellerCancelledOrder(orderId, payment);
+
+        // This individual order only costs 500,000 VND.
+        verify(walletService).creditSellerCancellationRefund(
+                order.getBuyerId(),
+                orderId,
+                order.getOrderCode(),
+                new BigDecimal("500000.00")
+        );
+
+        assertThat(payment.getAmount())
+                .isEqualByComparingTo("1500000.00");
+
+        assertThat(payment.getStatus())
+                .isEqualTo(PaymentStatus.SUCCESSFUL);
+
+        assertThat(order.getCheckoutGroup().getStatus())
+                .isEqualTo(CheckoutGroupStatus.PAID);
+
+        assertThat(funds.getState())
+                .isEqualTo(OrderFunds.State.REFUNDED);
+    }
+
+    @Test
+    @DisplayName("Should propagate wallet failures to allow transaction rollback")
+    void refundSellerCancelledOrder_propagatesWalletFailure() {
+        Payment payment = prepareSellerCancelledOnlineOrder();
+
+        when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(fundsRepository.findByOrderIdForUpdate(orderId))
+                .thenReturn(Optional.of(funds));
+
+        doThrow(new IllegalStateException("Wallet credit failed"))
+                .when(walletService)
+                .creditSellerCancellationRefund(
+                        order.getBuyerId(),
+                        orderId,
+                        order.getOrderCode(),
+                        new BigDecimal("500000.00")
+                );
+
+        assertThatThrownBy(() ->
+                service.refundSellerCancelledOrder(orderId, payment)
+        )
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Wallet credit failed");
+    }
+
+    //helpers
+    private Payment prepareSellerCancelledOnlineOrder() {
+        UUID checkoutId = UUID.randomUUID();
+
+        CheckoutGroup checkout = CheckoutGroup.builder()
+                .buyerId(order.getBuyerId())
+                .totalAmount(order.getTotalAmount())
+                .expiredAt(now.plusSeconds(600))
+                .build();
+
+        ReflectionTestUtils.setField(
+                checkout,
+                "id",
+                checkoutId
+        );
+
+        checkout.setStatus(CheckoutGroupStatus.PAID);
+        checkout.addOrder(order);
+
+        order.setStatus(OrderStatus.PENDING_CONFIRMED);
+        order.setReturnDeadline(null);
+        order.setPaidAt(now.minusSeconds(60));
+
+        order.cancelBySeller(
+                CancelReasonCode.PRODUCT_DAMAGED,
+                "Product was damaged during packaging.",
+                now
+        );
+
+        Payment payment = Payment.builder()
+                .checkoutGroupId(checkoutId)
+                .payerId(order.getBuyerId())
+                .amount(order.getTotalAmount())
+                .method(PaymentMethod.ONLINE_BANKING)
+                .expiredAt(now.plusSeconds(600))
+                .build();
+
+        payment.setStatus(PaymentStatus.SUCCESSFUL);
+        payment.setPaidAt(now.minusSeconds(60));
+
+        return payment;
+    }
 }

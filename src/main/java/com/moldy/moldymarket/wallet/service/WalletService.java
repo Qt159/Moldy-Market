@@ -17,10 +17,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -34,6 +36,15 @@ public class WalletService {
     TransferEvidenceService transferEvidenceService;
     CurrentUser currentUser;
     ConcurrentHashMap<UUID, Object> walletInitLocks = new ConcurrentHashMap<>();
+
+    private static final String SELLER_CANCEL_REFUND_REFERENCE =
+            "SELLER_CANCEL_REFUND";
+
+    private static final String SELLER_CANCEL_REFUND_KEY_PREFIX =
+            "seller-cancel-refund:";
+
+    private static final String DISPUTE_REFUND_KEY_PREFIX =
+            "dispute-refund:";
 
     //Whenever users are created, their wallet is also created
     public void createWalletForUser(UUID userId){
@@ -137,6 +148,135 @@ public class WalletService {
                 "Seller payout for order " + label
         );
         walletTransactionRepository.save(tx);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void creditSellerCancellationRefund(
+            UUID buyerId,
+            UUID orderId,
+            String orderCode,
+            BigDecimal amount
+    ) {
+        // 1. Validate required financial information.
+        if (buyerId == null
+                || orderId == null
+                || amount == null
+                || amount.signum() <= 0) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        // 2. Generate a deterministic idempotency key.
+        String idempotencyKey =
+                SELLER_CANCEL_REFUND_KEY_PREFIX + orderId;
+
+        // 3. Lock the buyer's wallet before modifying the balance.
+        Wallet wallet = walletRepository
+                .findByUserIdForUpdate(buyerId)
+                .orElseGet(() -> {
+                    getOrCreateWallet(buyerId);
+
+                    return walletRepository
+                            .findByUserIdForUpdate(buyerId)
+                            .orElseThrow(() -> new AppException(
+                                    ErrorCode.WALLET_NOT_EXISTED
+                            ));
+                });
+
+        // 4. Prevent refunding an order already refunded by dispute.
+        String disputeRefundKey =
+                DISPUTE_REFUND_KEY_PREFIX + orderId;
+
+        if (walletTransactionRepository
+                .existsByIdempotencyKey(disputeRefundKey)) {
+            throw new AppException(
+                    ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+            );
+        }
+
+        // 5. Check for an existing cancellation refund.
+        var existingTransaction =
+                walletTransactionRepository.findByIdempotencyKey(
+                        idempotencyKey
+                );
+
+        if (existingTransaction.isPresent()) {
+            validateExistingCancellationRefund(
+                    existingTransaction.get(),
+                    wallet,
+                    orderId,
+                    amount
+            );
+
+            // A valid retry must not credit the wallet twice.
+            return;
+        }
+
+        // 6. Credit the buyer's available balance.
+        BigDecimal updatedBalance =
+                wallet.getAvailableBalance().add(amount);
+
+        wallet.setAvailableBalance(updatedBalance);
+
+        walletRepository.save(wallet);
+
+        // 7. Create a readable transaction description.
+        String label = orderCode != null && !orderCode.isBlank()
+                ? orderCode
+                : orderId.toString();
+
+        // 8. Record the refund transaction.
+        WalletTransaction transaction = WalletTransaction.create(
+                wallet,
+                TransactionType.REFUND,
+                amount,
+                SELLER_CANCEL_REFUND_REFERENCE,
+                orderId.toString(),
+                idempotencyKey,
+                "Refund for seller-cancelled order " + label
+        );
+
+        walletTransactionRepository.save(transaction);
+    }
+
+    private void validateExistingCancellationRefund(
+            WalletTransaction transaction,
+            Wallet wallet,
+            UUID orderId,
+            BigDecimal amount
+    ) {
+        boolean sameWallet = Objects.equals(
+                transaction.getWalletId(),
+                wallet.getId()
+        );
+
+        boolean sameOrder = Objects.equals(
+                transaction.getReferenceId(),
+                orderId.toString()
+        );
+
+        boolean sameReferenceType =
+                SELLER_CANCEL_REFUND_REFERENCE.equals(
+                        transaction.getReferenceType()
+                );
+
+        boolean sameTransactionType =
+                transaction.getTransactionType()
+                        == TransactionType.REFUND;
+
+        boolean sameAmount =
+                transaction.getAmount() != null
+                        && transaction.getAmount()
+                        .compareTo(amount) == 0;
+
+        if (!sameWallet
+                || !sameOrder
+                || !sameReferenceType
+                || !sameTransactionType
+                || !sameAmount) {
+            throw new AppException(
+                    ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+            );
+        }
     }
 
     private Wallet getOrCreateWallet(UUID userId) {

@@ -10,10 +10,15 @@ import com.moldy.moldymarket.order.dto.response.AdminSettlementResponse;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.entity.OrderFunds.State;
+import com.moldy.moldymarket.order.enums.CancelledBy;
+import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.event.SellerSettlementCompletedEvent;
 import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.order.repository.OrderRepository;
+import com.moldy.moldymarket.payment.entity.Payment;
+import com.moldy.moldymarket.payment.enums.PaymentMethod;
+import com.moldy.moldymarket.payment.enums.PaymentStatus;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.moldymarket.wallet.dto.response.TransferEvidenceResponse;
@@ -30,8 +35,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -193,6 +200,75 @@ public class OrderFundsService {
         order.setUpdatedAt(now);
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refundSellerCancelledOrder(
+            UUID orderId,
+            Payment payment
+    ) {
+        // 1. Validate input.
+        if (orderId == null || payment == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        // 2. Lock the order.
+        Order order = lockOrder(orderId);
+
+        // 3. Validate cancellation and payment information.
+        validateSellerCancellationRefund(order, payment);
+
+        // 4. Lock the financial record for this individual order.
+        OrderFunds funds = fundsRepository
+                .findByOrderIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(
+                        ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+                ));
+
+        // 5. Validate the financial amount.
+        BigDecimal refundAmount = funds.getBuyerPaidAmount();
+
+        if (refundAmount == null
+                || refundAmount.signum() < 0
+                || order.getTotalAmount() == null
+                || refundAmount.compareTo(order.getTotalAmount()) != 0) {
+
+            throw new AppException(
+                    ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+            );
+        }
+
+        // 6. A repeated refund must not credit the wallet again.
+        if (funds.getState() == State.REFUNDED) {
+            return;
+        }
+
+        // 7. Only held funds are eligible for cancellation refunds.
+        if (!funds.isHeld()) {
+            throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        }
+
+        // 8. Mark the order funds as refunded.
+        Instant now = Instant.now();
+
+        funds.refund(now);
+
+        // 9. Credit the buyer's wallet when money was collected.
+        if (refundAmount.signum() > 0) {
+            walletService.creditSellerCancellationRefund(
+                    order.getBuyerId(),
+                    order.getId(),
+                    order.getOrderCode(),
+                    refundAmount
+            );
+        }
+
+        log.info(
+                "Seller cancellation refund processed. orderId={}, buyerId={}, amount={}",
+                order.getId(),
+                order.getBuyerId(),
+                refundAmount
+        );
+    }
+
     @Transactional(readOnly = true)
     public PagedResponse<AdminSettlementResponse> getPendingBankSettlements(
             Pageable pageable
@@ -250,6 +326,59 @@ public class OrderFundsService {
         return new AdminSettlementDetailResponse(settlement, evidence);
     }
 
+    private void validateSellerCancellationRefund(
+            Order order,
+            Payment payment
+    ) {
+        // 1. Only seller-cancelled orders are eligible.
+        if (order.getStatus() != OrderStatus.CANCELLED
+                || order.getCancelledBy() != CancelledBy.SELLER
+                || order.getCancelledAt() == null
+                || order.getCancelReasonCode() == null) {
+
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+
+        // 2. Only successfully paid online orders qualify.
+        if (payment.getMethod() != PaymentMethod.ONLINE_BANKING
+                || payment.getStatus() != PaymentStatus.SUCCESSFUL
+                || payment.getPaidAt() == null
+                || order.getPaidAt() == null) {
+
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+
+        // 3. Validate checkout group.
+        if (order.getCheckoutGroup() == null
+                || order.getCheckoutGroup().getId() == null
+                || order.getCheckoutGroup().getStatus()
+                != CheckoutGroupStatus.PAID) {
+
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+
+        // 4. Ensure the payment belongs to this checkout.
+        if (!Objects.equals(
+                payment.getCheckoutGroupId(),
+                order.getCheckoutGroup().getId()
+        )) {
+            throw new AppException(
+                    ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+            );
+        }
+
+        // 5. Ensure the payment belongs to the buyer.
+        if (order.getBuyerId() == null
+                || !Objects.equals(
+                payment.getPayerId(),
+                order.getBuyerId()
+        )) {
+
+            throw new AppException(
+                    ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+            );
+        }
+    }
     private boolean hasBankAccount(User seller){
         return seller.getBankName() != null
                 && !seller.getBankName().isBlank()

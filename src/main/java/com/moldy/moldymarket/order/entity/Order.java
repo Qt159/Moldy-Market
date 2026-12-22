@@ -2,6 +2,8 @@ package com.moldy.moldymarket.order.entity;
 
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.order.enums.CancelReasonCode;
+import com.moldy.moldymarket.order.enums.CancelledBy;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import jakarta.persistence.*;
 import lombok.*;
@@ -101,6 +103,14 @@ public class Order {
     @Column(name = "note", length = 500, updatable = false)
     String note;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cancelled_by", length = 20)
+    CancelledBy cancelledBy;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cancel_reason_code", length = 50)
+    CancelReasonCode cancelReasonCode;
+
     @Column(name = "cancel_reason", length = 500)
     String cancelReason;
 
@@ -147,6 +157,44 @@ public class Order {
         this.status = OrderStatus.COMPLETED;
         this.completedAt = Instant.now();
         this.returnDeadline = this.completedAt.plus(7, ChronoUnit.DAYS);
+    }
+
+    public void cancelBySeller(
+            CancelReasonCode reasonCode,
+            String reason,
+            Instant now
+    ) {
+        if (this.status != OrderStatus.PENDING_CONFIRMED) {
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+
+        if (reasonCode == null || now == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        String normalizedReason = reason == null
+                ? null
+                : reason.strip();
+
+        if (normalizedReason != null && normalizedReason.isBlank()) {
+            normalizedReason = null;
+        }
+
+        if (normalizedReason != null && normalizedReason.length() > 500) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        if (reasonCode == CancelReasonCode.OTHER
+                && (normalizedReason == null || normalizedReason.length() < 10)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        this.status = OrderStatus.CANCELLED;
+        this.cancelledBy = CancelledBy.SELLER;
+        this.cancelReasonCode = reasonCode;
+        this.cancelReason = normalizedReason;
+        this.cancelledAt = now;
+        this.updatedAt = now;
     }
 
 }

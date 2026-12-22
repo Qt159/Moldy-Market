@@ -35,6 +35,8 @@ class WalletServiceTest {
     @Mock WalletTransactionRepository walletTransactionRepository;
     @Mock WalletMapper walletMapper;
     @Mock CurrentUser currentUser;
+    @Mock
+    TransferEvidenceService transferEvidenceService;
 
     @InjectMocks WalletService walletService;
 
@@ -115,5 +117,252 @@ class WalletServiceTest {
 
         verifyNoInteractions(walletRepository);
         verify(walletTransactionRepository, never()).save(any());
+    }
+
+    @Test
+    void sellerCancellationRefundCreditsBuyerWallet() {
+        UUID orderId = UUID.randomUUID();
+        BigDecimal amount = BigDecimal.valueOf(300000);
+
+        when(walletRepository.findByUserIdForUpdate(userId))
+                .thenReturn(Optional.of(wallet));
+
+        walletService.creditSellerCancellationRefund(
+                userId,
+                orderId,
+                "ORD-001",
+                amount
+        );
+
+        assertThat(wallet.getAvailableBalance())
+                .isEqualByComparingTo("500000");
+
+        assertThat(wallet.getHeldBalance())
+                .isEqualByComparingTo("0");
+
+        verify(walletRepository).save(wallet);
+
+        ArgumentCaptor<WalletTransaction> captor =
+                ArgumentCaptor.forClass(WalletTransaction.class);
+
+        verify(walletTransactionRepository)
+                .save(captor.capture());
+
+        WalletTransaction transaction = captor.getValue();
+
+        assertThat(transaction.getWalletId())
+                .isEqualTo(wallet.getId());
+
+        assertThat(transaction.getTransactionType())
+                .isEqualTo(TransactionType.REFUND);
+
+        assertThat(transaction.getAmount())
+                .isEqualByComparingTo("300000");
+
+        assertThat(transaction.getAvailableBalanceAfter())
+                .isEqualByComparingTo("500000");
+
+        assertThat(transaction.getReferenceType())
+                .isEqualTo("SELLER_CANCEL_REFUND");
+
+        assertThat(transaction.getReferenceId())
+                .isEqualTo(orderId.toString());
+
+        assertThat(transaction.getIdempotencyKey())
+                .isEqualTo("seller-cancel-refund:" + orderId);
+
+        verifyNoInteractions(transferEvidenceService);
+    }
+    @Test
+    void sellerCancellationRefundSkipsDuplicateTransaction() {
+        UUID orderId = UUID.randomUUID();
+        BigDecimal amount = BigDecimal.valueOf(300000);
+
+        String key = "seller-cancel-refund:" + orderId;
+
+        wallet.setAvailableBalance(BigDecimal.valueOf(500000));
+
+        WalletTransaction existing = WalletTransaction.create(
+                wallet,
+                TransactionType.REFUND,
+                amount,
+                "SELLER_CANCEL_REFUND",
+                orderId.toString(),
+                key,
+                "Refund for seller-cancelled order ORD-001"
+        );
+
+        when(walletRepository.findByUserIdForUpdate(userId))
+                .thenReturn(Optional.of(wallet));
+
+        when(walletTransactionRepository.findByIdempotencyKey(key))
+                .thenReturn(Optional.of(existing));
+
+        walletService.creditSellerCancellationRefund(
+                userId,
+                orderId,
+                "ORD-001",
+                amount
+        );
+
+        assertThat(wallet.getAvailableBalance())
+                .isEqualByComparingTo("500000");
+
+        verify(walletRepository, never()).save(any());
+
+        verify(walletTransactionRepository, never())
+                .save(any());
+    }
+
+    @Test
+    void sellerCancellationRefundRejectsDifferentAmount() {
+        UUID orderId = UUID.randomUUID();
+
+        String key = "seller-cancel-refund:" + orderId;
+
+        WalletTransaction existing = WalletTransaction.create(
+                wallet,
+                TransactionType.REFUND,
+                BigDecimal.valueOf(300000),
+                "SELLER_CANCEL_REFUND",
+                orderId.toString(),
+                key,
+                "Existing refund"
+        );
+
+        when(walletRepository.findByUserIdForUpdate(userId))
+                .thenReturn(Optional.of(wallet));
+
+        when(walletTransactionRepository.findByIdempotencyKey(key))
+                .thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() ->
+                walletService.creditSellerCancellationRefund(
+                        userId,
+                        orderId,
+                        "ORD-001",
+                        BigDecimal.valueOf(500000)
+                )
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+                );
+
+        assertThat(wallet.getAvailableBalance())
+                .isEqualByComparingTo("200000");
+
+        verify(walletRepository, never()).save(any());
+
+        verify(walletTransactionRepository, never())
+                .save(any());
+    }
+
+    @Test
+    void sellerCancellationRefundRejectsInvalidAmount() {
+        UUID orderId = UUID.randomUUID();
+
+        BigDecimal[] invalidAmounts = {
+                null,
+                BigDecimal.ZERO,
+                BigDecimal.valueOf(-100000)
+        };
+
+        for (BigDecimal amount : invalidAmounts) {
+            assertThatThrownBy(() ->
+                    walletService.creditSellerCancellationRefund(
+                            userId,
+                            orderId,
+                            "ORD-001",
+                            amount
+                    )
+            )
+                    .isInstanceOf(AppException.class)
+                    .hasFieldOrPropertyWithValue(
+                            "errorCode",
+                            ErrorCode.INVALID_REQUEST
+                    );
+        }
+
+        verifyNoInteractions(
+                walletRepository,
+                walletTransactionRepository
+        );
+    }
+
+    @Test
+    void sellerCancellationRefundRejectsPreviouslyDisputedRefund() {
+        UUID orderId = UUID.randomUUID();
+
+        when(walletRepository.findByUserIdForUpdate(userId))
+                .thenReturn(Optional.of(wallet));
+
+        when(walletTransactionRepository.existsByIdempotencyKey(
+                "dispute-refund:" + orderId
+        )).thenReturn(true);
+
+        assertThatThrownBy(() ->
+                walletService.creditSellerCancellationRefund(
+                        userId,
+                        orderId,
+                        "ORD-001",
+                        BigDecimal.valueOf(300000)
+                )
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+                );
+
+        assertThat(wallet.getAvailableBalance())
+                .isEqualByComparingTo("200000");
+
+        verify(walletRepository, never()).save(any());
+
+        verify(walletTransactionRepository, never())
+                .save(any());
+    }
+
+    @Test
+    void sellerCancellationRefundSupportsMultipleOrders() {
+        UUID firstOrderId = UUID.randomUUID();
+        UUID secondOrderId = UUID.randomUUID();
+
+        when(walletRepository.findByUserIdForUpdate(userId))
+                .thenReturn(Optional.of(wallet));
+
+        walletService.creditSellerCancellationRefund(
+                userId,
+                firstOrderId,
+                "ORD-001",
+                BigDecimal.valueOf(300000)
+        );
+
+        walletService.creditSellerCancellationRefund(
+                userId,
+                secondOrderId,
+                "ORD-002",
+                BigDecimal.valueOf(500000)
+        );
+
+        assertThat(wallet.getAvailableBalance())
+                .isEqualByComparingTo("1000000");
+
+        verify(walletRepository, times(2)).save(wallet);
+
+        ArgumentCaptor<WalletTransaction> captor =
+                ArgumentCaptor.forClass(WalletTransaction.class);
+
+        verify(walletTransactionRepository, times(2))
+                .save(captor.capture());
+
+        assertThat(captor.getAllValues())
+                .extracting(WalletTransaction::getIdempotencyKey)
+                .containsExactly(
+                        "seller-cancel-refund:" + firstOrderId,
+                        "seller-cancel-refund:" + secondOrderId
+                );
     }
 }
