@@ -5,6 +5,7 @@ import com.moldy.moldymarket.dispute.event.DisputeStatusChangedEvent;
 import com.moldy.moldymarket.dispute.enums.DisputeStatus;
 import com.moldy.moldymarket.offer.event.OfferEvent;
 import com.moldy.moldymarket.order.event.OrderCreatedEvent;
+import com.moldy.moldymarket.order.event.SellerSettlementCompletedEvent;
 import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.entity.UserStatus;
@@ -126,6 +127,31 @@ public class NotificationEventFactory {
         return List.of(create(event.recipientId(), "OfferStatusChanged", type, "OFFER",
                 offer.getId().toString(), offer.getId() + ":" + event.status(), false,
                 title, "Mức giá thương lượng: " + formatVnd(offer.getPrice()) + "."));
+    }
+
+    public List<NotificationEvent> from(SellerSettlementCompletedEvent event) {
+        if (event == null
+                || event.orderId() == null
+                || event.sellerId() == null
+                || event.orderCode() == null
+                || event.orderCode().isBlank()
+                || event.amount() == null) {
+            return List.of();
+        }
+
+        return List.of(create(
+                event.sellerId(),
+                "SellerSettlementCompleted",
+                NotificationType.SELLER_SETTLEMENT_COMPLETED,
+                "ORDER",
+                event.orderId().toString(),
+                event.orderId() + ":bank-transfer-completed",
+                true,
+                "Tiền quyết toán đã được chuyển",
+                "Khoản tiền " + formatVnd(event.amount())
+                        + " của đơn hàng #" + event.orderCode()
+                        + " đã được chuyển vào tài khoản ngân hàng của bạn."
+        ));
     }
 
     private static String formatVnd(java.math.BigDecimal amount) {

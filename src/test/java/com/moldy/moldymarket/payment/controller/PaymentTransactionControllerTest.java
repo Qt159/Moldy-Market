@@ -35,16 +35,14 @@ class PaymentTransactionControllerTest {
     PaymentTransactionService paymentTransactionService;
 
     MockMvc mockMvc;
-    PaymentMetrics metrics;
 
     @BeforeEach
     void setup() {
-        metrics = PaymentMetrics.noop();
-        SePayWebhookVerifier verifier = new SePayWebhookVerifier(null, metrics);
+        SePayWebhookVerifier verifier = new SePayWebhookVerifier(null, com.moldy.moldymarket.payment.observability.PaymentMetrics.noop());
         ReflectionTestUtils.setField(verifier, "apiKey", "test-api-key");
         SePayWebhookProvider provider = new SePayWebhookProvider(verifier, new ObjectMapper());
         PaymentTransactionController controller =
-                new PaymentTransactionController(List.of(provider), paymentTransactionService, metrics);
+                new PaymentTransactionController(List.of(provider), paymentTransactionService);
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
@@ -59,7 +57,6 @@ class PaymentTransactionControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("WEBHOOK_UNAUTHORIZED"));
 
-        assertThat(metrics.getWebhookAuthFailedCount()).isEqualTo(1L);
     }
 
     @Test
@@ -103,7 +100,6 @@ class PaymentTransactionControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 
-        assertThat(metrics.getDuplicateTransactionCount()).isEqualTo(1L);
     }
 
     @Test

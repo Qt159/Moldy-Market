@@ -15,6 +15,7 @@ public interface OrderMapper {
     @Mapping(target = "checkoutGroupId", source = "checkoutGroup.id")
     @Mapping(target = "paymentMethod", ignore = true)
     @Mapping(target = "paymentStatus", ignore = true)
+    @Mapping(target = "refundedAmount", ignore = true)
     OrderResponse toOrderResponse(Order order);
 
 

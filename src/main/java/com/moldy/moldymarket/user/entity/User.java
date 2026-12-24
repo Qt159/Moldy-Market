@@ -60,6 +60,7 @@ public class User {
     @Column(name = "bank_account_number", length = 100)
     String bankAccountNumber;
 
+
     @Column(name = "created_at", nullable = false, updatable = false)
     Instant createdAt;
 
@@ -124,6 +125,7 @@ public class User {
     public void setBankName(String bankName) {
         this.bankName = bankName;
     }
+
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;

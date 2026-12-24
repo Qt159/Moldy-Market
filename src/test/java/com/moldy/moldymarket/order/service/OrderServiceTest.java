@@ -6,9 +6,11 @@ import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.order.dto.response.OrderResponse;
+import com.moldy.moldymarket.order.entity.CheckoutVoucher;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.mapper.OrderResponseAssembler;
+import com.moldy.moldymarket.order.repository.CheckoutVoucherRepository;
 import com.moldy.moldymarket.order.repository.OrderRepository;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
@@ -66,6 +68,9 @@ class OrderServiceTest {
 
     @Mock
     private VoucherService voucherService;
+
+    @Mock
+    private CheckoutVoucherRepository checkoutVoucherRepository;
 
     @Mock
     private OrderFundsService orderFundsService;
@@ -198,29 +203,92 @@ class OrderServiceTest {
         UUID checkoutId = UUID.randomUUID();
         UUID productId = UUID.randomUUID();
         UUID voucherId = UUID.randomUUID();
-        sampleOrder.setStatus(OrderStatus.PENDING_PAYMENT);
-        var checkout = CheckoutGroup.builder().buyerId(buyerId).totalAmount(sampleOrder.getTotalAmount()).build();
-        ReflectionTestUtils.setField(checkout, "id", checkoutId);
-        checkout.setStatus(CheckoutGroupStatus.PENDING_PAYMENT);
-        checkout.setVoucherId(voucherId);
-        checkout.addOrder(sampleOrder);
-        sampleOrder.addOrderItem(OrderItem.builder().productId(productId).quantity(1).build());
-        var payment = Payment.builder().checkoutGroupId(checkoutId).payerId(buyerId)
-                .amount(sampleOrder.getTotalAmount()).method(PaymentMethod.ONLINE_BANKING).build();
-        var product = new Product(UUID.randomUUID(), null, UUID.randomUUID(), "Book", "Book", BigDecimal.TEN,
-                ProductCondition.USED, PricingStrategy.SELLER_SET, List.of(), Collections.emptyMap());
-        product.reserveForCheckout(checkoutId, java.time.Instant.now().plusSeconds(600), java.time.Instant.now());
-        when(orderRepository.findCheckoutGroupIdByOrderId(orderId)).thenReturn(Optional.of(checkoutId));
-        when(checkoutRepository.findByIdForUpdate(checkoutId)).thenReturn(Optional.of(checkout));
-        when(paymentRepository.findByCheckoutGroupIdForUpdate(checkoutId)).thenReturn(Optional.of(payment));
-        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(product));
-        when(orderMapper.toResponse(sampleOrder)).thenReturn(mock(OrderResponse.class));
 
+        sampleOrder.setStatus(OrderStatus.PENDING_PAYMENT);
+
+        var checkout = CheckoutGroup.builder()
+                .buyerId(buyerId)
+                .totalAmount(sampleOrder.getTotalAmount())
+                .build();
+
+        ReflectionTestUtils.setField(checkout, "id", checkoutId);
+
+        checkout.setStatus(CheckoutGroupStatus.PENDING_PAYMENT);
+        checkout.addOrder(sampleOrder);
+
+        sampleOrder.addOrderItem(
+                OrderItem.builder()
+                        .productId(productId)
+                        .quantity(1)
+                        .build()
+        );
+
+        var payment = Payment.builder()
+                .checkoutGroupId(checkoutId)
+                .payerId(buyerId)
+                .amount(sampleOrder.getTotalAmount())
+                .method(PaymentMethod.ONLINE_BANKING)
+                .build();
+
+        var product = new Product(
+                UUID.randomUUID(),
+                null,
+                UUID.randomUUID(),
+                "Book",
+                "Book",
+                BigDecimal.TEN,
+                ProductCondition.USED,
+                PricingStrategy.SELLER_SET,
+                List.of(),
+                Collections.emptyMap()
+        );
+
+        product.reserveForCheckout(
+                checkoutId,
+                java.time.Instant.now().plusSeconds(600),
+                java.time.Instant.now()
+        );
+
+        // Mock applied checkout voucher.
+        CheckoutVoucher checkoutVoucher = mock(CheckoutVoucher.class);
+
+        when(checkoutVoucher.getVoucherId())
+                .thenReturn(voucherId);
+
+        when(checkoutVoucherRepository.findAllByCheckoutGroupId(checkoutId))
+                .thenReturn(List.of(checkoutVoucher));
+
+        when(orderRepository.findCheckoutGroupIdByOrderId(orderId))
+                .thenReturn(Optional.of(checkoutId));
+
+        when(checkoutRepository.findByIdForUpdate(checkoutId))
+                .thenReturn(Optional.of(checkout));
+
+        when(paymentRepository.findByCheckoutGroupIdForUpdate(checkoutId))
+                .thenReturn(Optional.of(payment));
+
+        when(productRepository.findByIdForUpdate(productId))
+                .thenReturn(Optional.of(product));
+
+        when(orderMapper.toResponse(sampleOrder))
+                .thenReturn(mock(OrderResponse.class));
+
+        // Execute
         orderService.cancelOrderFromBuyer(orderId);
 
-        assertThat(sampleOrder.getStatus()).isEqualTo(OrderStatus.CANCELLED);
-        assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.CANCELLED);
-        verify(voucherService).releaseReservation(voucherId);
+        // Verify order and checkout cancellation.
+        assertThat(sampleOrder.getStatus())
+                .isEqualTo(OrderStatus.CANCELLED);
+
+        assertThat(checkout.getStatus())
+                .isEqualTo(CheckoutGroupStatus.CANCELLED);
+
+        // Verify voucher reservation and redemption release.
+        verify(voucherService)
+                .releaseReservations(List.of(voucherId));
+
+        verify(voucherService)
+                .releaseRedemption(checkoutId);
     }
 
     private void stubCodCheckout() {

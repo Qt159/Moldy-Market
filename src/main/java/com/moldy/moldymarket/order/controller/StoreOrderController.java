@@ -6,6 +6,9 @@ import com.moldy.moldymarket.order.dto.response.OrderResponse;
 import com.moldy.moldymarket.order.dto.response.StoreOrderSummaryResponse;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.service.StoreOrderService;
+import com.moldy.moldymarket.order.service.OrderService;
+import com.moldy.moldymarket.order.dto.request.CancelOrderFromSellerRequest;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
@@ -21,6 +24,15 @@ import java.util.UUID;
 @PreAuthorize("isAuthenticated()")
 public class StoreOrderController {
     private final StoreOrderService storeOrderService;
+    private final OrderService orderService;
+
+    @PostMapping("/{orderId}/cancel")
+    public ResponseEntity<ApiResponse<OrderResponse>> cancel(
+            @PathVariable UUID storeId, @PathVariable UUID orderId,
+            @Valid @RequestBody CancelOrderFromSellerRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                orderService.cancelOrderFromSeller(storeId, orderId, request)));
+    }
 
     @GetMapping
     public ResponseEntity<ApiResponse<PagedResponse<OrderResponse>>> getStoreOrders(

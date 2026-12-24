@@ -2,6 +2,7 @@ package com.moldy.moldymarket.wallet.controller;
 
 import com.moldy.moldymarket.common.response.ApiResponse;
 import com.moldy.moldymarket.security.PermissionConstants;
+import com.moldy.moldymarket.wallet.dto.request.CompleteWithdrawalRequest;
 import com.moldy.moldymarket.wallet.dto.request.RejectWithdrawal;
 import com.moldy.moldymarket.wallet.dto.request.WithdrawalRequest;
 import com.moldy.moldymarket.wallet.dto.response.WithdrawalResponse;
@@ -73,8 +74,9 @@ public class WithdrawalController {
             description = "Admin xác nhận đã chuyển khoản thành công cho người dùng")
     @PreAuthorize("hasAuthority('" + PermissionConstants.ADMIN_PORTAL_ACCESS + "')")
     @PatchMapping("/{id}/complete")
-    public ResponseEntity<ApiResponse<WithdrawalResponse>> complete(@PathVariable Long id) {
-        return ResponseEntity.ok(ApiResponse.success("Withdrawal request is completed", withdrawalService.complete(id)));
+    public ResponseEntity<ApiResponse<WithdrawalResponse>> complete(@PathVariable Long id,
+                                                                    @Valid @RequestBody CompleteWithdrawalRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("Withdrawal request is completed", withdrawalService.complete(id, request)));
     }
 
     @Operation(summary = "Từ chối rút tiền",

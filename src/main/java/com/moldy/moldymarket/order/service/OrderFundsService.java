@@ -2,32 +2,60 @@ package com.moldy.moldymarket.order.service;
 
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.common.response.PagedResponse;
+import com.moldy.moldymarket.common.storage.enums.FilePurpose;
+import com.moldy.moldymarket.common.storage.service.FileStorageService;
+import com.moldy.moldymarket.order.dto.response.AdminSettlementDetailResponse;
+import com.moldy.moldymarket.order.dto.response.AdminSettlementResponse;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.entity.OrderFunds.State;
+import com.moldy.moldymarket.order.enums.CancelledBy;
+import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
 import com.moldy.moldymarket.order.enums.OrderStatus;
+import com.moldy.moldymarket.order.event.SellerSettlementCompletedEvent;
 import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.order.repository.OrderRepository;
 import com.moldy.moldymarket.store.entity.Store;
 import com.moldy.moldymarket.store.repository.StoreRepository;
+import com.moldy.moldymarket.payment.entity.Payment;
+import com.moldy.moldymarket.payment.enums.PaymentMethod;
+import com.moldy.moldymarket.payment.enums.PaymentStatus;
+import com.moldy.moldymarket.user.entity.User;
+import com.moldy.moldymarket.user.repository.UserRepository;
+import com.moldy.moldymarket.wallet.dto.response.TransferEvidenceResponse;
+import com.moldy.moldymarket.wallet.enums.EvidenceKind;
 import com.moldy.moldymarket.wallet.repository.EscrowHoldRepository;
+import com.moldy.moldymarket.wallet.service.TransferEvidenceService;
 import com.moldy.moldymarket.wallet.service.WalletService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class OrderFundsService {
     private final OrderRepository orderRepository;
     private final OrderFundsRepository fundsRepository;
     private final EscrowHoldRepository escrowHoldRepository;
     private final StoreRepository storeRepository;
     private final WalletService walletService;
+    private final UserRepository userRepository;
+    private final TransferEvidenceService transferEvidenceService;
+    private final ApplicationEventPublisher eventPublisher;
+    private final FileStorageService fileStorageService;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void recordCollectedPayment(Order order) {
@@ -48,17 +76,111 @@ public class OrderFundsService {
         if (order.getStatus() != OrderStatus.COMPLETED || order.getReturnDeadline() == null
                 || order.getReturnDeadline().isAfter(cutoff)) return;
 
-        OrderFunds funds = fundsRepository.findById(orderId).orElse(null);
-        if (funds == null || funds.getState() != State.HELD) return;
+        OrderFunds funds = fundsRepository.findByOrderIdForUpdate(orderId).orElse(null);
+        if (funds == null || !funds.isHeld()) return;
 
-        funds.capture(Instant.now());
-        UUID payoutRecipientId = order.getStoreId() == null
-                ? order.getSellerId()
-                : storeRepository.findById(order.getStoreId())
-                        .map(Store::getOwnerId)
-                        .orElse(order.getSellerId());
+        User seller = userRepository.findById(payoutRecipientId(order))
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        Instant now = Instant.now();
+        if (hasBankAccount(seller)) {
+            funds.requestBankTransfer(
+                    seller.getBankName(),
+                    seller.getBankAccountNumber(),
+                    seller.getFullName(),
+                    now
+            );
+            fundsRepository.save(funds);
+
+            log.info(
+                    "Seller bank settlement queued. orderId={}, sellerId={}",
+                    orderId,
+                    seller.getId()
+            );
+            return;
+        }
+        funds.capture(now);
         walletService.creditSellerPayout(
-                payoutRecipientId, orderId, order.getOrderCode(), funds.getSellerPayoutAmount());
+                seller.getId(), orderId, order.getOrderCode(), funds.getSellerPayoutAmount());
+
+        fundsRepository.save(funds);
+        log.info(
+                "Seller payout credited to wallet. orderId={}, sellerId={}",
+                orderId,
+                seller.getId()
+        );
+    }
+
+    @Transactional
+    public void completeBankTransfer(
+            UUID orderId,
+            List<UUID> evidenceFileIds,
+            String note,
+            UUID adminId
+    ) {
+        if (orderId == null || adminId == null
+                || evidenceFileIds == null
+                || evidenceFileIds.isEmpty()
+                || evidenceFileIds.size() > 5) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        // 1. Lock order to prevent concurrent settlement operations.
+        Order order = lockOrder(orderId);
+
+        // 2. Lock funds to prevent completing the same settlement twice.
+        OrderFunds funds = fundsRepository.findByOrderIdForUpdate(orderId)
+                .orElseThrow(() ->
+                        new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED)
+                );
+
+        // 3. Only pending bank transfers can be completed.
+        if (!funds.isPendingBankTransfer()) {
+            throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        }
+
+        // 4. Validate and link every evidence file.
+        fileStorageService.validateAndLinkFiles(
+                evidenceFileIds,
+                adminId,
+                FilePurpose.TRANSFER_EVIDENCE
+        );
+
+        Instant now = Instant.now();
+
+        // 5. Change the settlement state.
+        // Keep the first file ID as a temporary fallback.
+        funds.completeBankTransfer(evidenceFileIds.get(0), now);
+        fundsRepository.save(funds);
+
+        // 6. Record the complete evidence collection.
+        transferEvidenceService.record(
+                EvidenceKind.SELLER_SETTLEMENT,
+                TransferEvidenceService.REF_SELLER_PAYOUT,
+                orderId.toString(),
+                evidenceFileIds,
+                note,
+                adminId
+        );
+
+        // 7. Notify the seller through the existing notification pipeline.
+        UUID recipientId = payoutRecipientId(order);
+        eventPublisher.publishEvent(
+                new SellerSettlementCompletedEvent(
+                        order.getId(),
+                        recipientId,
+                        order.getOrderCode(),
+                        funds.getSellerPayoutAmount()
+                )
+        );
+
+        // Deliberately do not credit the seller wallet here.
+        log.info(
+                "Seller bank settlement completed. orderId={}, sellerId={}, adminId={}, evidenceCount={}",
+                orderId,
+                recipientId,
+                adminId,
+                evidenceFileIds.size()
+        );
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -95,6 +217,199 @@ public class OrderFundsService {
         order.setStatus(OrderStatus.REFUNDED);
         order.setCancelledAt(now);
         order.setUpdatedAt(now);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refundSellerCancelledOrder(
+            UUID orderId,
+            Payment payment
+    ) {
+        // 1. Validate input.
+        if (orderId == null || payment == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        // 2. Lock the order.
+        Order order = lockOrder(orderId);
+
+        // 3. Validate cancellation and payment information.
+        validateSellerCancellationRefund(order, payment);
+
+        // 4. Lock the financial record for this individual order.
+        OrderFunds funds = fundsRepository
+                .findByOrderIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(
+                        ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+                ));
+
+        // 5. Validate the financial amount.
+        BigDecimal refundAmount = funds.getBuyerPaidAmount();
+
+        if (refundAmount == null
+                || refundAmount.signum() < 0
+                || order.getTotalAmount() == null
+                || refundAmount.compareTo(order.getTotalAmount()) != 0) {
+
+            throw new AppException(
+                    ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+            );
+        }
+
+        // 6. A repeated refund must not credit the wallet again.
+        if (funds.getState() == State.REFUNDED) {
+            return;
+        }
+
+        // 7. Only held funds are eligible for cancellation refunds.
+        if (!funds.isHeld()) {
+            throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        }
+
+        // 8. Mark the order funds as refunded.
+        Instant now = Instant.now();
+
+        funds.refund(now);
+
+        // 9. Credit the buyer's wallet when money was collected.
+        if (refundAmount.signum() > 0) {
+            walletService.creditSellerCancellationRefund(
+                    order.getBuyerId(),
+                    order.getId(),
+                    order.getOrderCode(),
+                    refundAmount
+            );
+        }
+
+        log.info(
+                "Seller cancellation refund processed. orderId={}, buyerId={}, amount={}",
+                order.getId(),
+                order.getBuyerId(),
+                refundAmount
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<AdminSettlementResponse> getPendingBankSettlements(
+            Pageable pageable
+    ){
+        var page = fundsRepository.findAllByStateOrderBySettlementRequestedAtAsc(
+                State.PENDING_BANK_TRANSFER,
+                pageable
+        );
+
+        return PagedResponse.of(
+                page,
+                page.getContent().stream()
+                        .map(funds -> {
+                            Order order = orderRepository.findById(funds.getOrderId())
+                                    .orElseThrow(() ->
+                                            new AppException(ErrorCode.ORDER_NOT_EXISTED)
+                                    );
+
+                            return AdminSettlementResponse.from(
+                                    funds,
+                                    order.getOrderCode(),
+                                    payoutRecipientId(order),
+                                    order.getReturnDeadline()
+                            );
+                        })
+                        .toList(),
+                pageable
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public AdminSettlementDetailResponse getSettlement(UUID orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_EXISTED));
+
+        OrderFunds funds = fundsRepository.findById(orderId)
+                .orElseThrow(() ->
+                        new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED)
+                );
+
+        AdminSettlementResponse settlement = AdminSettlementResponse.from(
+                funds,
+                order.getOrderCode(),
+                payoutRecipientId(order),
+                order.getReturnDeadline()
+        );
+
+        TransferEvidenceResponse evidence = transferEvidenceService
+                .findForAdmin(
+                        TransferEvidenceService.REF_SELLER_PAYOUT,
+                        orderId.toString()
+                )
+                .orElse(null);
+
+        return new AdminSettlementDetailResponse(settlement, evidence);
+    }
+
+    private void validateSellerCancellationRefund(
+            Order order,
+            Payment payment
+    ) {
+        // 1. Only seller-cancelled orders are eligible.
+        if (order.getStatus() != OrderStatus.CANCELLED
+                || order.getCancelledBy() != CancelledBy.SELLER
+                || order.getCancelledAt() == null
+                || order.getCancelReasonCode() == null) {
+
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+
+        // 2. Only successfully paid online orders qualify.
+        if (payment.getMethod() != PaymentMethod.ONLINE_BANKING
+                || payment.getStatus() != PaymentStatus.SUCCESSFUL
+                || payment.getPaidAt() == null
+                || order.getPaidAt() == null) {
+
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+
+        // 3. Validate checkout group.
+        if (order.getCheckoutGroup() == null
+                || order.getCheckoutGroup().getId() == null
+                || order.getCheckoutGroup().getStatus()
+                != CheckoutGroupStatus.PAID) {
+
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+
+        // 4. Ensure the payment belongs to this checkout.
+        if (!Objects.equals(
+                payment.getCheckoutGroupId(),
+                order.getCheckoutGroup().getId()
+        )) {
+            throw new AppException(
+                    ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+            );
+        }
+
+        // 5. Ensure the payment belongs to the buyer.
+        if (order.getBuyerId() == null
+                || !Objects.equals(
+                payment.getPayerId(),
+                order.getBuyerId()
+        )) {
+
+            throw new AppException(
+                    ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED
+            );
+        }
+    }
+    private UUID payoutRecipientId(Order order) {
+        if (order.getStoreId() == null) return order.getSellerId();
+        return storeRepository.findById(order.getStoreId())
+                .map(Store::getOwnerId)
+                .orElse(order.getSellerId());
+    }
+
+    private boolean hasBankAccount(User seller){
+        return seller.getBankName() != null
+                && !seller.getBankName().isBlank()
+                && seller.getBankAccountNumber() != null
+                && !seller.getBankAccountNumber().isBlank();
     }
 
     private Order lockOrder(UUID orderId) {

@@ -153,6 +153,8 @@ public enum ErrorCode {
     INVALID_WITHDRAWAL_STATE("WALLET_006", "Withdrawal is invalid state", HttpStatus.BAD_REQUEST),
     ESCROW_NOT_FOUND("WALLET_007", "Escrow is not found", HttpStatus.NOT_FOUND),
     INVALID_ESCROW_STATE("WALLET_008", "Withdrawal is invalid state", HttpStatus.BAD_REQUEST),
+    EVIDENCE_ALREADY_SUBMITTED("WALLET_009", "Evidences are already existed", HttpStatus.CONFLICT),
+    EVIDENCE_TRANSACTION_NOT_FOUND("WALLET_010", "Evidence is not existed", HttpStatus.NOT_FOUND),
 
     // ==================== CHAT ====================
     CONVERSATION_NOT_EXISTED("CHAT_001", "Conversation is not existed", HttpStatus.NOT_FOUND),

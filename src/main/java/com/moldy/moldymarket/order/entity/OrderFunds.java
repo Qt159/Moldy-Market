@@ -16,7 +16,11 @@ import java.util.UUID;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class OrderFunds {
-    public enum State { HELD, CAPTURED, REFUNDED }
+    public enum State { HELD,
+        CAPTURED,
+        PENDING_BANK_TRANSFER,
+        BANK_TRANSFER_COMPLETED,
+        REFUNDED }
 
     @Id
     @Column(name = "order_id")
@@ -29,13 +33,32 @@ public class OrderFunds {
     private BigDecimal sellerPayoutAmount;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
+    @Column(nullable = false, length = 30)
     private State state;
 
     @Column(nullable = false)
     private Instant recordedAt;
 
     private Instant settledAt;
+
+    //snapshot seller's bank information at settlement time
+    @Column(length = 150)
+    private String settlementBankName;
+
+    @Column(length = 100)
+    private String settlementBankAccountNumber;
+
+    @Column(length = 150)
+    private String settlementBankAccountHolder;
+    private Instant settlementRequestedAt;
+
+    private UUID transferEvidenceFileId;
+
+    @PrePersist
+    void onCreate(){
+        if(recordedAt == null) recordedAt = Instant.now();
+    }
+
 
     public OrderFunds(UUID orderId, BigDecimal paidAmount, Instant recordedAt) {
         if (paidAmount == null || paidAmount.signum() < 0) {
@@ -60,5 +83,54 @@ public class OrderFunds {
         if (state != State.HELD) throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
         state = outcome;
         settledAt = now;
+    }
+
+    public void requestBankTransfer(
+            String bankName,
+            String accountNumber,
+            String accountHolderName,
+            Instant requestedAt
+    ) {
+        if (state != State.HELD) {
+            throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        }
+
+        if (isBlank(bankName) || isBlank(accountNumber)
+                || isBlank(accountHolderName) || requestedAt == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST,
+                    "Seller bank information is incomplete");
+        }
+
+        this.settlementBankName = bankName.trim();
+        this.settlementBankAccountNumber = accountNumber.trim();
+        this.settlementBankAccountHolder = accountHolderName.trim();
+        this.settlementRequestedAt = requestedAt;
+        this.state = State.PENDING_BANK_TRANSFER;
+    }
+
+    public void completeBankTransfer(UUID evidenceId, Instant now) {
+        if (state != State.PENDING_BANK_TRANSFER) {
+            throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        }
+        if (evidenceId == null || now == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+
+        this.transferEvidenceFileId = evidenceId;
+        this.state = State.BANK_TRANSFER_COMPLETED;
+        this.settledAt = now;
+    }
+
+
+    public boolean isHeld() {
+        return state == State.HELD;
+    }
+
+    public boolean isPendingBankTransfer() {
+        return state == State.PENDING_BANK_TRANSFER;
+    }
+
+    private boolean isBlank(String value){
+        return value == null || value.isBlank();
     }
 }

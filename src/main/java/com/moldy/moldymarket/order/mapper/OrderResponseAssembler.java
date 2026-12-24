@@ -2,6 +2,9 @@ package com.moldy.moldymarket.order.mapper;
 
 import com.moldy.moldymarket.order.dto.response.OrderResponse;
 import com.moldy.moldymarket.order.entity.Order;
+import com.moldy.moldymarket.order.entity.OrderFunds;
+import com.moldy.moldymarket.order.repository.OrderFundsRepository;
+import java.math.BigDecimal;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.payment.entity.Payment;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
@@ -22,6 +25,7 @@ import java.util.stream.Collectors;
 public class OrderResponseAssembler {
     private final OrderMapper orderMapper;
     private final PaymentRepository paymentRepository;
+    private final OrderFundsRepository fundsRepository;
 
     public OrderResponse toResponse(Order order) {
         return toResponses(List.of(order)).get(0);
@@ -33,13 +37,21 @@ public class OrderResponseAssembler {
         Map<UUID, Payment> payments = checkoutIds.isEmpty() ? Map.of()
                 : paymentRepository.findAllByCheckoutGroupIdIn(checkoutIds).stream()
                 .collect(Collectors.toMap(Payment::getCheckoutGroupId, Function.identity()));
+        var cancelledIds = orders.stream()
+                .filter(o -> o.getStatus() == OrderStatus.CANCELLED && o.getPaidAt() != null)
+                .map(Order::getId).toList();
+        Map<UUID, BigDecimal> refunds = cancelledIds.isEmpty() ? Map.of()
+                : fundsRepository.findAllById(cancelledIds).stream()
+                .filter(f -> f.getState() == OrderFunds.State.REFUNDED)
+                .collect(Collectors.toMap(OrderFunds::getOrderId, OrderFunds::getBuyerPaidAmount));
         return orders.stream().map(order -> {
             UUID checkoutId = checkoutId(order);
-            return enrich(order, checkoutId == null ? null : payments.get(checkoutId));
+            return enrich(order, checkoutId == null ? null : payments.get(checkoutId),
+                    order.getId() == null ? null : refunds.get(order.getId()));
         }).toList();
     }
 
-    private OrderResponse enrich(Order order, Payment payment) {
+    private OrderResponse enrich(Order order, Payment payment, BigDecimal refundedAmount) {
         var response = orderMapper.toOrderResponse(order);
         return new OrderResponse(
                 response.id(), response.orderCode(), response.checkoutGroupId(),
@@ -50,7 +62,8 @@ public class OrderResponseAssembler {
                 response.deliveredAt(), response.returnDeadline(), response.completedAt(),
                 response.cancelledAt(), response.createdAt(), response.items(),
                 payment == null ? null : payment.getMethod(), paymentStatus(order, payment),
-                order.getPaidAt());
+                order.getPaidAt(), order.getCancelledBy(), order.getCancelReasonCode(),
+                order.getCancelReason(), refundedAmount);
     }
 
     private PaymentStatus paymentStatus(Order order, Payment payment) {

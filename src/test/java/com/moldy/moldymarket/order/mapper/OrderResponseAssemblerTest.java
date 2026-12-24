@@ -27,7 +27,8 @@ class OrderResponseAssemblerTest {
     UUID groupId = UUID.randomUUID();
     @BeforeEach void setup() {
         payments = Mockito.mock(PaymentRepository.class);
-        assembler = new OrderResponseAssembler(Mappers.getMapper(OrderMapper.class), payments);
+        assembler = new OrderResponseAssembler(Mappers.getMapper(OrderMapper.class), payments,
+                mock(com.moldy.moldymarket.order.repository.OrderFundsRepository.class));
     }
 
     @Test void codUsesEachOrdersPaidAtWhileTheSharedPaymentRemainsPending() {

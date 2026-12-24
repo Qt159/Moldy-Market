@@ -15,7 +15,8 @@ public record WalletTransactionResponse(
         String referenceType,
         String referenceId,
         String description,
-        Instant createdAt
+        Instant createdAt,
+        TransferEvidenceResponse evidence
 ) {
     public static WalletTransactionResponse from(WalletTransaction tx) {
         return new WalletTransactionResponse(
@@ -27,7 +28,12 @@ public record WalletTransactionResponse(
                 tx.getReferenceType(),
                 tx.getReferenceId(),
                 tx.getDescription(),
-                tx.getCreatedAt()
+                tx.getCreatedAt(),
+                null
         );
+    }
+    public WalletTransactionResponse withEvidence(TransferEvidenceResponse evidence) {
+        return new WalletTransactionResponse(id, transactionType, amount, availableBalanceAfter, heldBalanceAfter,
+                referenceType, referenceId, description, createdAt, evidence);
     }
 }

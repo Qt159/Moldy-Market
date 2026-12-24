@@ -5,10 +5,12 @@ import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.wallet.config.WithdrawalAutoApprovalProperties;
+import com.moldy.moldymarket.wallet.dto.request.CompleteWithdrawalRequest;
 import com.moldy.moldymarket.wallet.dto.request.WithdrawalRequest;
 import com.moldy.moldymarket.wallet.dto.response.WithdrawalResponse;
 import com.moldy.moldymarket.wallet.entity.Wallet;
 import com.moldy.moldymarket.wallet.entity.Withdrawal;
+import com.moldy.moldymarket.wallet.enums.EvidenceKind;
 import com.moldy.moldymarket.wallet.enums.WithdrawalStatus;
 import com.moldy.moldymarket.wallet.mapper.WithdrawalMapper;
 import com.moldy.moldymarket.wallet.payout.PayoutService;
@@ -25,6 +27,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -44,6 +47,7 @@ class WithdrawalServiceTest {
     @Mock WithdrawalAutoApprovalProperties autoApprovalProperties;
     @Mock PayoutService payoutService;
     @Mock ApplicationEventPublisher events;
+    @Mock TransferEvidenceService transferEvidenceService;
     @Mock CurrentUser currentUser;
 
     @InjectMocks WithdrawalService withdrawalService;
@@ -157,5 +161,268 @@ class WithdrawalServiceTest {
         assertThatThrownBy(() -> withdrawalService.cancelMyWithdrawal(100L))
                 .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void adminCanCompleteWithdrawalWithValidEvidence() {
+        Withdrawal withdrawal = createProcessingWithdrawal();
+        UUID evidenceId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+
+        wallet.setPendingWithdrawBalance(BigDecimal.valueOf(200000));
+
+        CompleteWithdrawalRequest request = new CompleteWithdrawalRequest(
+                List.of(evidenceId),
+                "Bank transfer reference: ABC123"
+        );
+
+        when(withdrawalRepository.findByIdForUpdate(99L))
+                .thenReturn(Optional.of(withdrawal));
+        when(currentUser.findCurrentUser()).thenReturn(user);
+        when(walletRepository.findByIdForUpdate(wallet.getId()))
+                .thenReturn(Optional.of(wallet));
+
+        user.setId(adminId);
+
+        when(withdrawalMapper.toWithdrawalResponse(withdrawal))
+                .thenReturn(mock(WithdrawalResponse.class));
+
+        WithdrawalResponse response = withdrawalService.complete(99L, request);
+
+        assertThat(withdrawal.getStatus())
+                .isEqualTo(WithdrawalStatus.COMPLETED);
+
+        assertThat(withdrawal.getProcessedAt()).isNotNull();
+
+        assertThat(wallet.getPendingWithdrawBalance())
+                .isEqualByComparingTo(BigDecimal.ZERO);
+
+        verify(transferEvidenceService).attach(
+                EvidenceKind.WITHDRAWAL,
+                TransferEvidenceService.REF_WITHDRAWAL,
+                "99",
+                List.of(evidenceId),
+                "Bank transfer reference: ABC123",
+                adminId
+        );
+
+        verify(withdrawalRepository).save(withdrawal);
+        verify(walletRepository).save(wallet);
+        verify(walletTransactionRepository).save(any());
+
+        assertThat(response).isNotNull();
+    }
+
+    @Test
+    void adminCannotCompleteWithdrawalWithoutEvidence() {
+        Withdrawal withdrawal = createProcessingWithdrawal();
+
+        CompleteWithdrawalRequest request = new CompleteWithdrawalRequest(
+                List.of(),
+                "No evidence"
+        );
+
+        when(withdrawalRepository.findByIdForUpdate(99L))
+                .thenReturn(Optional.of(withdrawal));
+        when(currentUser.findCurrentUser()).thenReturn(user);
+
+        doThrow(new AppException(ErrorCode.INVALID_REQUEST))
+                .when(transferEvidenceService)
+                .attach(
+                        EvidenceKind.WITHDRAWAL,
+                        TransferEvidenceService.REF_WITHDRAWAL,
+                        "99",
+                        List.of(),
+                        "No evidence",
+                        userId
+                );
+
+        assertThatThrownBy(() ->
+                withdrawalService.complete(99L, request)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_REQUEST
+                );
+
+        assertThat(withdrawal.getStatus())
+                .isEqualTo(WithdrawalStatus.PROCESSING);
+
+        verify(withdrawalRepository, never()).save(any());
+        verify(walletRepository, never()).save(any());
+        verify(walletTransactionRepository, never()).save(any());
+    }
+
+    @Test
+    void adminCannotCompleteWithdrawalWithMoreThanFiveEvidenceFiles() {
+        Withdrawal withdrawal = createProcessingWithdrawal();
+
+        List<UUID> evidenceIds = List.of(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID()
+        );
+
+        CompleteWithdrawalRequest request = new CompleteWithdrawalRequest(
+                evidenceIds,
+                "Too many files"
+        );
+
+        when(withdrawalRepository.findByIdForUpdate(99L))
+                .thenReturn(Optional.of(withdrawal));
+        when(currentUser.findCurrentUser()).thenReturn(user);
+
+        doThrow(new AppException(ErrorCode.INVALID_REQUEST))
+                .when(transferEvidenceService)
+                .attach(
+                        EvidenceKind.WITHDRAWAL,
+                        TransferEvidenceService.REF_WITHDRAWAL,
+                        "99",
+                        evidenceIds,
+                        "Too many files",
+                        userId
+                );
+
+        assertThatThrownBy(() ->
+                withdrawalService.complete(99L, request)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_REQUEST
+                );
+
+        assertThat(withdrawal.getStatus())
+                .isEqualTo(WithdrawalStatus.PROCESSING);
+
+        verify(withdrawalRepository, never()).save(any());
+        verify(walletRepository, never()).save(any());
+    }
+
+    @Test
+    void adminCannotCompleteWithdrawalWhenEvidenceFileValidationFails() {
+        Withdrawal withdrawal = createProcessingWithdrawal();
+
+        UUID evidenceId = UUID.randomUUID();
+
+        CompleteWithdrawalRequest request = new CompleteWithdrawalRequest(
+                List.of(evidenceId),
+                "Invalid file purpose"
+        );
+
+        when(withdrawalRepository.findByIdForUpdate(99L))
+                .thenReturn(Optional.of(withdrawal));
+        when(currentUser.findCurrentUser()).thenReturn(user);
+
+        doThrow(new AppException(ErrorCode.INVALID_REQUEST))
+                .when(transferEvidenceService)
+                .attach(
+                        EvidenceKind.WITHDRAWAL,
+                        TransferEvidenceService.REF_WITHDRAWAL,
+                        "99",
+                        List.of(evidenceId),
+                        "Invalid file purpose",
+                        userId
+                );
+
+        assertThatThrownBy(() ->
+                withdrawalService.complete(99L, request)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_REQUEST
+                );
+
+        assertThat(withdrawal.getStatus())
+                .isEqualTo(WithdrawalStatus.PROCESSING);
+
+        verify(withdrawalRepository, never()).save(any());
+        verify(walletRepository, never()).save(any());
+        verify(walletTransactionRepository, never()).save(any());
+    }
+
+    @Test
+    void adminCannotCompleteWithdrawalThatIsNotProcessing() {
+        Withdrawal withdrawal = createProcessingWithdrawal();
+        withdrawal.setStatus(WithdrawalStatus.REQUESTED);
+
+        CompleteWithdrawalRequest request = new CompleteWithdrawalRequest(
+                List.of(UUID.randomUUID()),
+                "Valid evidence"
+        );
+
+        when(withdrawalRepository.findByIdForUpdate(99L))
+                .thenReturn(Optional.of(withdrawal));
+
+        assertThatThrownBy(() ->
+                withdrawalService.complete(99L, request)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.INVALID_WITHDRAWAL_STATE
+                );
+
+        verifyNoInteractions(transferEvidenceService);
+        verify(withdrawalRepository, never()).save(any());
+        verify(walletRepository, never()).save(any());
+    }
+
+    @Test
+    void withdrawalRemainsProcessingWhenEvidenceSubmissionFails() {
+        Withdrawal withdrawal = createProcessingWithdrawal();
+
+        UUID evidenceId = UUID.randomUUID();
+
+        CompleteWithdrawalRequest request = new CompleteWithdrawalRequest(
+                List.of(evidenceId),
+                "Evidence submission failure"
+        );
+
+        when(withdrawalRepository.findByIdForUpdate(99L))
+                .thenReturn(Optional.of(withdrawal));
+        when(currentUser.findCurrentUser()).thenReturn(user);
+
+        doThrow(new AppException(ErrorCode.EVIDENCE_ALREADY_SUBMITTED))
+                .when(transferEvidenceService)
+                .attach(
+                        EvidenceKind.WITHDRAWAL,
+                        TransferEvidenceService.REF_WITHDRAWAL,
+                        "99",
+                        List.of(evidenceId),
+                        "Evidence submission failure",
+                        userId
+                );
+
+        assertThatThrownBy(() ->
+                withdrawalService.complete(99L, request)
+        )
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorCode",
+                        ErrorCode.EVIDENCE_ALREADY_SUBMITTED
+                );
+
+        assertThat(withdrawal.getStatus())
+                .isEqualTo(WithdrawalStatus.PROCESSING);
+
+        verify(withdrawalRepository, never()).save(any());
+        verify(walletRepository, never()).save(any());
+        verify(walletTransactionRepository, never()).save(any());
+    }
+
+
+    private Withdrawal createProcessingWithdrawal() {
+        Withdrawal withdrawal = new Withdrawal();
+        withdrawal.setId(99L);
+        withdrawal.setWalletId(wallet.getId());
+        withdrawal.setAmount(BigDecimal.valueOf(200000));
+        withdrawal.setStatus(WithdrawalStatus.PROCESSING);
+        return withdrawal;
     }
 }

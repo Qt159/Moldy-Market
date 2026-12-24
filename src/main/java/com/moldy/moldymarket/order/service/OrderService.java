@@ -11,6 +11,8 @@ import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.order.dto.response.AdminOrderDetailResponse;
 import com.moldy.moldymarket.order.dto.response.AdminOrderSummaryResponse;
 import com.moldy.moldymarket.order.dto.response.OrderResponse;
+import com.moldy.moldymarket.order.dto.request.CancelOrderFromSellerRequest;
+import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.offer.repository.OfferRepository;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
@@ -177,20 +179,65 @@ public class OrderService {
     public OrderResponse confirmOrder(UUID orderId) {
         var locked = lockOrder(orderId);
         var order = locked.order();
+        var payment = locked.payment();
+
         UUID userId = currentUser.findCurrentUser().getId();
+
+        // 1. Validate seller ownership or store permission.
         boolean isOwner = order.getStoreId() == null
                 ? order.getSellerId().equals(userId)
-                : storeAccessGuard.hasStorePermission(order.getStoreId(), userId, PermissionConstants.ORDER_PROCESS);
-        if (!isOwner) throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
-        if (locked.payment().getMethod() != PaymentMethod.COD) throw invalidState();
-        if (order.getStatus() == OrderStatus.CONFIRMED) return orderResponses.toResponse(order);
-        if (order.getStatus() != OrderStatus.PENDING_CONFIRMED) throw invalidState();
+                : storeAccessGuard.hasStorePermission(
+                order.getStoreId(),
+                userId,
+                PermissionConstants.ORDER_PROCESS
+        );
+
+        if (!isOwner) {
+            throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
+        }
+
+        // 2. Validate payment method and payment status.
+        boolean isCod = payment.getMethod() == PaymentMethod.COD
+                && payment.getStatus() == PaymentStatus.PENDING;
+
+        boolean isPaidOnline =
+                payment.getMethod() == PaymentMethod.ONLINE_BANKING
+                        && hasConfirmedPayment(locked);
+
+        if (!isCod && !isPaidOnline) {
+            throw invalidState();
+        }
+
+        // 3. Idempotency: avoid confirming the same order twice.
+        if (order.getStatus() == OrderStatus.CONFIRMED) {
+            return orderResponses.toResponse(order);
+        }
+
+        // 4. Only orders awaiting seller confirmation are eligible.
+        if (order.getStatus() != OrderStatus.PENDING_CONFIRMED) {
+            throw invalidState();
+        }
+
+        // 5. Confirm the order.
         OrderStatus oldStatus = order.getStatus();
+        Instant now = Instant.now();
+
         order.setStatus(OrderStatus.CONFIRMED);
-        order.setConfirmedAt(Instant.now());
-        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
-                order.getId(), order.getBuyerId(), order.getSellerId(), null,
-                oldStatus, OrderStatus.CONFIRMED));
+        order.setConfirmedAt(now);
+        order.setUpdatedAt(now);
+
+        // 6. Publish order status change event.
+        applicationEventPublisher.publishEvent(
+                new OrderStatusChangedEvent(
+                        order.getId(),
+                        order.getBuyerId(),
+                        order.getSellerId(),
+                        null,
+                        oldStatus,
+                        OrderStatus.CONFIRMED
+                )
+        );
+
         return orderResponses.toResponse(order);
     }
 
@@ -222,6 +269,60 @@ public class OrderService {
         applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
                 order.getId(), order.getBuyerId(), order.getSellerId(), null,
                 oldStatus, order.getStatus()));
+        return orderResponses.toResponse(order);
+    }
+
+    @Transactional(timeout = 30)
+    public OrderResponse cancelOrderFromSeller(UUID storeId, UUID orderId, CancelOrderFromSellerRequest request) {
+        UUID actorId = currentUser.findCurrentUser().getId();
+        storeAccessGuard.requireStoreAccess(storeId, actorId, PermissionConstants.ORDER_PROCESS);
+        var locked = lockOrder(orderId);
+        var order = locked.order();
+        var checkout = locked.checkout();
+        var payment = locked.payment();
+        if (!storeId.equals(order.getStoreId())) throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
+
+        boolean cod = payment.getMethod() == PaymentMethod.COD;
+        if (cod && (checkout.getStatus() != CheckoutGroupStatus.PAY_ON_DELIVERY
+                || payment.getStatus() != PaymentStatus.PENDING || order.getPaidAt() != null)) {
+            throw invalidState();
+        }
+        Instant now = Instant.now();
+        order.cancelBySeller(request.reasonCode(), request.reason(), now);
+        if (cod) {
+            updateCodGroup(checkout, payment, now);
+        } else {
+            // Keep the original successful payment intact for reconciliation.
+            orderFundsService.refundSellerCancelledOrder(orderId, payment);
+        }
+
+        boolean hide = switch (request.reasonCode()) {
+            case PRODUCT_DAMAGED, OUT_OF_STOCK, INCORRECT_LISTING -> true;
+            default -> false;
+        };
+        var ids = productIds(List.of(order));
+        for (UUID id : ids) {
+            var product = productRepository.findByIdForUpdate(id)
+                    .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
+            if (cod) {
+                if (!product.releaseReservationFor(checkout.getId(), now)) throw invalidState();
+                if (hide && product.getStatus() == ProductStatus.ACTIVE) product.changeStatus(ProductStatus.HIDDEN);
+            } else if (product.getStatus() == ProductStatus.SOLD) {
+                product.changeStatus(hide ? ProductStatus.HIDDEN : ProductStatus.ACTIVE);
+            }
+        }
+        offerRepository.findAllByCheckoutGroupIdAndProductIdIn(checkout.getId(), ids)
+                .forEach(offer -> offer.unlinkCheckoutGroup(checkout.getId(), now));
+        if (checkout.getOrders().stream().allMatch(o -> o.getStatus() == OrderStatus.CANCELLED)) {
+            var vouchers = appliedVoucherIds(checkout.getId());
+            if (!vouchers.isEmpty()) {
+                voucherService.restoreConsumedVouchers(vouchers);
+                voucherService.releaseRedemption(checkout.getId());
+            }
+        }
+        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
+                orderId, order.getBuyerId(), order.getSellerId(), actorId,
+                OrderStatus.PENDING_CONFIRMED, OrderStatus.CANCELLED));
         return orderResponses.toResponse(order);
     }
 

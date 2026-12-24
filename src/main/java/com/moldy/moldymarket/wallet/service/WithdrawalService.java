@@ -3,6 +3,8 @@ package com.moldy.moldymarket.wallet.service;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
+import com.moldy.moldymarket.wallet.dto.request.CompleteWithdrawalRequest;
+import com.moldy.moldymarket.wallet.enums.EvidenceKind;
 import com.moldy.moldymarket.wallet.payout.PayoutResult;
 import com.moldy.moldymarket.wallet.payout.PayoutService;
 import com.moldy.moldymarket.wallet.config.WithdrawalAutoApprovalProperties;
@@ -49,6 +51,7 @@ public class WithdrawalService {
     PayoutService payoutService;
     ApplicationEventPublisher events;
     CurrentUser currentUser;
+    TransferEvidenceService transferEvidenceService;
 
 
     @Transactional(timeout = 30)
@@ -244,10 +247,24 @@ public class WithdrawalService {
     }
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(timeout = 30)
-    public WithdrawalResponse complete(Long withdrawalId){
+    public WithdrawalResponse complete(Long withdrawalId, CompleteWithdrawalRequest request){
         Withdrawal withdrawal = withdrawalRepository.findByIdForUpdate(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
+
         requireStatus(withdrawal, WithdrawalStatus.PROCESSING);
+
+        UUID adminId = currentUser.findCurrentUser().getId();
+
+        transferEvidenceService.attach(
+                EvidenceKind.WITHDRAWAL,
+                TransferEvidenceService.REF_WITHDRAWAL,
+                withdrawal.getId().toString(),
+                request.fileIds(),
+                request.note(),
+                adminId
+        );
+
+        // 2. Complete withdrawal after evidence is successfully saved
         return withdrawalMapper.toWithdrawalResponse(doComplete(withdrawal));
     }
     @PreAuthorize("hasRole('ADMIN')")

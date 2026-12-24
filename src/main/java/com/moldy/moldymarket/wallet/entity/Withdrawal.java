@@ -1,6 +1,5 @@
 package com.moldy.moldymarket.wallet.entity;
 
-import com.moldy.moldymarket.wallet.enums.TransactionType;
 import com.moldy.moldymarket.wallet.enums.WithdrawalStatus;
 import jakarta.persistence.*;
 import lombok.*;

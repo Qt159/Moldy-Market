@@ -19,6 +19,7 @@ public enum NotificationType {
     PAYMENT_EXPIRED,
     ESCROW_RELEASED,
     ESCROW_REFUNDED,
+    SELLER_SETTLEMENT_COMPLETED,
 
     // Offer
     OFFER_RECEIVED,
