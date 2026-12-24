@@ -7,6 +7,7 @@ import com.moldy.moldymarket.review.entity.StoreReview;
 import com.moldy.moldymarket.review.repository.StoreReviewRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
@@ -22,8 +23,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "security.jwt.secret=application-integration-test-only-secret",
+        "admin.password=application-test-only",
+        "sePay.webhook.secret-key=application-test-only",
+        "notifications.outbox.enabled=false"
+})
 @AutoConfigureMockMvc
+@Import(PostgresTestConfiguration.class)
 class MoldyMarketApplicationTests {
 
     @Autowired

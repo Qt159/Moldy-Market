@@ -54,7 +54,7 @@ offer:
 
 outbox:
   publisher:
-    batch-size: 20
+    batch-size: 10
     max-retries: 12
     initial-retry-delay: 5s
     max-retry-delay: 1h

@@ -15,6 +15,7 @@ import com.moldy.moldymarket.order.dto.request.CancelOrderFromSellerRequest;
 import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.offer.repository.OfferRepository;
 import com.moldy.moldymarket.order.enums.OrderStatus;
+import com.moldy.moldymarket.order.enums.CancelReasonCode;
 import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.mapper.OrderResponseAssembler;
 import com.moldy.moldymarket.order.repository.OrderRepository;
@@ -300,6 +301,14 @@ public class OrderService {
             case PRODUCT_DAMAGED, OUT_OF_STOCK, INCORRECT_LISTING -> true;
             default -> false;
         };
+        releaseCancelledItems(order, checkout, cod, hide, now);
+        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
+                orderId, order.getBuyerId(), order.getSellerId(), actorId,
+                OrderStatus.PENDING_CONFIRMED, OrderStatus.CANCELLED));
+        return orderResponses.toResponse(order);
+    }
+
+    private void releaseCancelledItems(Order order, CheckoutGroup checkout, boolean cod, boolean hide, Instant now) {
         var ids = productIds(List.of(order));
         for (UUID id : ids) {
             var product = productRepository.findByIdForUpdate(id)
@@ -313,17 +322,14 @@ public class OrderService {
         }
         offerRepository.findAllByCheckoutGroupIdAndProductIdIn(checkout.getId(), ids)
                 .forEach(offer -> offer.unlinkCheckoutGroup(checkout.getId(), now));
-        if (checkout.getOrders().stream().allMatch(o -> o.getStatus() == OrderStatus.CANCELLED)) {
+        if (checkout.getOrders().stream().allMatch(o -> o.getStatus() == OrderStatus.CANCELLED
+                || o.getStatus() == OrderStatus.REFUNDED)) {
             var vouchers = appliedVoucherIds(checkout.getId());
             if (!vouchers.isEmpty()) {
                 voucherService.restoreConsumedVouchers(vouchers);
                 voucherService.releaseRedemption(checkout.getId());
             }
         }
-        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
-                orderId, order.getBuyerId(), order.getSellerId(), actorId,
-                OrderStatus.PENDING_CONFIRMED, OrderStatus.CANCELLED));
-        return orderResponses.toResponse(order);
     }
 
     @Transactional(timeout = 30)
@@ -385,6 +391,80 @@ public class OrderService {
                 }
             }
         }
+        return orderResponses.toResponse(order);
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(timeout = 30)
+    public OrderResponse cancelOrderByAdmin(UUID orderId, String reason) {
+        var locked = lockOrder(orderId);
+        var order = locked.order();
+        UUID adminId = currentUser.findCurrentUser().getId();
+        String trimmedReason = reason == null || reason.isBlank() ? null : reason.trim();
+        OrderStatus oldStatus = order.getStatus();
+
+        if (order.getPaidAt() != null) {
+            if (oldStatus == OrderStatus.PENDING_CONFIRMED) {
+                if (trimmedReason == null) {
+                    throw new AppException(ErrorCode.INVALID_REQUEST, "A cancellation reason is required");
+                }
+                orderFundsService.refundPendingOrderOfLockedSeller(orderId, locked.payment());
+                order.setCancelReasonCode(CancelReasonCode.OTHER);
+                releaseCancelledItems(order, locked.checkout(), false, false, Instant.now());
+            } else if (oldStatus == OrderStatus.CONFIRMED || oldStatus == OrderStatus.SHIPPING
+                    || oldStatus == OrderStatus.DELIVERED) {
+                orderFundsService.refundCancelledOrder(orderId);
+            } else {
+                throw invalidState();
+            }
+            if (trimmedReason != null) {
+                order.setCancelReason(trimmedReason);
+            }
+            audit.record(Action.ORDER_ADMIN_CANCEL, orderId, oldStatus, OrderStatus.REFUNDED);
+            applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
+                    order.getId(), order.getBuyerId(), order.getSellerId(), adminId,
+                    oldStatus, OrderStatus.REFUNDED));
+            return orderResponses.toResponse(order);
+        }
+
+        if (locked.payment().getMethod() != PaymentMethod.COD
+                || locked.payment().getStatus() != PaymentStatus.PENDING
+                || locked.checkout().getStatus() != CheckoutGroupStatus.PAY_ON_DELIVERY
+                || (oldStatus != OrderStatus.PENDING_CONFIRMED
+                && oldStatus != OrderStatus.CONFIRMED
+                && oldStatus != OrderStatus.SHIPPING)) {
+            throw invalidState();
+        }
+
+        Instant now = Instant.now();
+        List<UUID> cancelledProductIds = productIds(List.of(order));
+        for (UUID productId : cancelledProductIds) {
+            productRepository.findByIdForUpdate(productId)
+                    .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND))
+                    .releaseReservationFor(locked.checkout().getId(), now);
+        }
+        offerRepository.findAllByCheckoutGroupIdAndProductIdIn(locked.checkout().getId(), cancelledProductIds)
+                .forEach(offer -> offer.unlinkCheckoutGroup(locked.checkout().getId(), now));
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setCancelledAt(now);
+        if (trimmedReason != null) {
+            order.setCancelReason(trimmedReason);
+        }
+        order.setUpdatedAt(now);
+
+        CheckoutGroupStatus previousGroupStatus = locked.checkout().getStatus();
+        updateCodGroup(locked.checkout(), locked.payment(), now);
+        if (previousGroupStatus != CheckoutGroupStatus.CANCELLED
+                && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED
+                && locked.checkout().getVoucherId() != null) {
+            voucherService.restoreConsumed(locked.checkout().getVoucherId());
+            voucherService.releaseRedemption(locked.checkout().getId());
+        }
+
+        audit.record(Action.ORDER_ADMIN_CANCEL, orderId, oldStatus, OrderStatus.CANCELLED);
+        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
+                order.getId(), order.getBuyerId(), order.getSellerId(), adminId,
+                oldStatus, OrderStatus.CANCELLED));
         return orderResponses.toResponse(order);
     }
 

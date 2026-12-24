@@ -15,6 +15,7 @@ import com.moldy.moldymarket.order.event.OrderCreatedEvent;
 import com.moldy.moldymarket.order.mapper.CheckoutMapper;
 import com.moldy.moldymarket.order.mapper.OrderMapper;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
+import com.moldy.moldymarket.order.repository.CheckoutVoucherRepository;
 import com.moldy.moldymarket.order.repository.OrderRepository;
 import com.moldy.moldymarket.payment.dto.response.PaymentResponse;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
@@ -58,6 +59,9 @@ class CheckoutGroupServiceTest {
 
     @Mock
     private CheckoutGroupRepository checkoutGroupRepository;
+
+    @Mock
+    private CheckoutVoucherRepository checkoutVoucherRepository;
 
     @Mock
     private OrderRepository orderRepository;
@@ -365,7 +369,7 @@ class CheckoutGroupServiceTest {
         CheckoutGroupRequest request = new CheckoutGroupRequest(
                 List.of(new OrderItemRequest(productId, 1)),
                 "Nguyen Van A", "0901234567", "123 Le Loi",
-                PaymentMethod.COD, null, "SHOP50K", null
+                PaymentMethod.COD, null, null, "SHOP50K"
         );
 
         CheckoutResponse response = checkoutGroupService.createCheckoutGroup(request);
@@ -399,7 +403,7 @@ class CheckoutGroupServiceTest {
         CheckoutGroupRequest request = new CheckoutGroupRequest(
                 List.of(new OrderItemRequest(productId, 1)),
                 "Nguyen Van A", "0901234567", "123 Le Loi",
-                PaymentMethod.COD, null, "OTHERSHOP", null
+                PaymentMethod.COD, null, null, "OTHERSHOP"
         );
 
         assertThatThrownBy(() -> checkoutGroupService.createCheckoutGroup(request))

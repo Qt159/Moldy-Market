@@ -120,6 +120,65 @@ public class WalletService {
     }
 
     @Transactional
+    public void creditOrderAdminRefund(UUID buyerId, UUID orderId, String orderCode, BigDecimal amount) {
+        if (buyerId == null || amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        String idempotencyKey = "admin-order-refund:" + orderId;
+        if (walletTransactionRepository.existsByIdempotencyKey(idempotencyKey)) {
+            return;
+        }
+
+        getOrCreateWallet(buyerId);
+        Wallet wallet = walletRepository.findByUserIdForUpdate(buyerId)
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
+        wallet.setAvailableBalance(wallet.getAvailableBalance().add(amount));
+        walletRepository.save(wallet);
+
+        String label = orderCode != null && !orderCode.isBlank() ? orderCode : orderId.toString();
+        WalletTransaction tx = WalletTransaction.create(
+                wallet,
+                TransactionType.REFUND,
+                amount,
+                "ADMIN_ORDER_REFUND",
+                orderId.toString(),
+                idempotencyKey,
+                "Admin cancellation refund for order " + label
+        );
+        walletTransactionRepository.save(tx);
+    }
+
+    @Transactional
+    public void creditPaymentTransactionRefund(
+            UUID buyerId, UUID transactionId, String paymentCode, BigDecimal amount) {
+        if (buyerId == null || transactionId == null || amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        String idempotencyKey = "payment-tx-refund:" + transactionId;
+        if (walletTransactionRepository.existsByIdempotencyKey(idempotencyKey)) {
+            return;
+        }
+
+        getOrCreateWallet(buyerId);
+        Wallet wallet = walletRepository.findByUserIdForUpdate(buyerId)
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
+        wallet.setAvailableBalance(wallet.getAvailableBalance().add(amount));
+        walletRepository.save(wallet);
+
+        String label = paymentCode != null && !paymentCode.isBlank() ? paymentCode : transactionId.toString();
+        WalletTransaction tx = WalletTransaction.create(
+                wallet,
+                TransactionType.REFUND,
+                amount,
+                "PAYMENT_TX_REFUND",
+                transactionId.toString(),
+                idempotencyKey,
+                "Reconciliation refund for bank transfer " + label
+        );
+        walletTransactionRepository.save(tx);
+    }
+
+    @Transactional
     public void creditSellerPayout(UUID sellerId, UUID orderId, String orderCode, BigDecimal amount) {
         if (sellerId == null || amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             return;

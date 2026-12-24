@@ -169,6 +169,9 @@ public class AppraisalReportService {
         if (listing != null) {
             assignment.cancel();
             requestService.requeueAfterRejection(request, listing);
+        } else if (assignment.getRejectionCount() >= MAX_REJECTIONS) {
+            assignment.cancel();
+            request.cancel();
         }
 
         return withMedia(reportMapper.toResponse(report), report);

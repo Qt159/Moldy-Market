@@ -16,10 +16,13 @@ import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.event.SellerSettlementCompletedEvent;
 import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.order.repository.OrderRepository;
+import com.moldy.moldymarket.store.entity.Store;
+import com.moldy.moldymarket.store.repository.StoreRepository;
 import com.moldy.moldymarket.payment.entity.Payment;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
 import com.moldy.moldymarket.user.entity.User;
+import com.moldy.moldymarket.user.entity.UserStatus;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.moldymarket.wallet.dto.response.TransferEvidenceResponse;
 import com.moldy.moldymarket.wallet.enums.EvidenceKind;
@@ -48,6 +51,7 @@ public class OrderFundsService {
     private final OrderRepository orderRepository;
     private final OrderFundsRepository fundsRepository;
     private final EscrowHoldRepository escrowHoldRepository;
+    private final StoreRepository storeRepository;
     private final WalletService walletService;
     private final UserRepository userRepository;
     private final TransferEvidenceService transferEvidenceService;
@@ -201,6 +205,53 @@ public class OrderFundsService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
+    public void refundCancelledOrder(UUID orderId) {
+        Order order = lockOrder(orderId);
+        if (order.getPaidAt() == null
+                || (order.getStatus() != OrderStatus.CONFIRMED
+                && order.getStatus() != OrderStatus.SHIPPING
+                && order.getStatus() != OrderStatus.DELIVERED)) {
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+        refundToBuyerByAdmin(order);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refundPendingOrderOfLockedSeller(UUID orderId, Payment payment) {
+        Order order = lockOrder(orderId);
+        if (order.getStatus() != OrderStatus.PENDING_CONFIRMED) {
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+        validateOnlinePayment(order, payment);
+        // A staff member who created the listing may not own the store.
+        UUID ownerId = order.getStoreId() == null ? order.getSellerId()
+                : storeRepository.findById(order.getStoreId()).map(Store::getOwnerId)
+                        .orElseThrow(() -> new AppException(ErrorCode.INVALID_ORDER_STATE));
+        userRepository.findByIdForUpdate(ownerId)
+                .filter(owner -> owner.getStatus() == UserStatus.LOCKED && owner.getLockedUntil() == null)
+                .orElseThrow(() -> new AppException(ErrorCode.INVALID_ORDER_STATE));
+        refundToBuyerByAdmin(order);
+    }
+
+    private void refundToBuyerByAdmin(Order order) {
+        UUID orderId = order.getId();
+        OrderFunds funds = fundsRepository.findByOrderIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED));
+        if (order.getTotalAmount() == null || funds.getBuyerPaidAmount() == null
+                || funds.getBuyerPaidAmount().compareTo(order.getTotalAmount()) != 0) {
+            throw new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        }
+        Instant now = Instant.now();
+        funds.refund(now);
+        walletService.creditOrderAdminRefund(
+                order.getBuyerId(), orderId, order.getOrderCode(), funds.getBuyerPaidAmount());
+        order.setStatus(OrderStatus.REFUNDED);
+        order.setCancelledBy(CancelledBy.ADMIN);
+        order.setCancelledAt(now);
+        order.setUpdatedAt(now);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
     public void refundSellerCancelledOrder(
             UUID orderId,
             Payment payment
@@ -339,7 +390,11 @@ public class OrderFundsService {
             throw new AppException(ErrorCode.INVALID_ORDER_STATE);
         }
 
-        // 2. Only successfully paid online orders qualify.
+        validateOnlinePayment(order, payment);
+    }
+
+    private void validateOnlinePayment(Order order, Payment payment) {
+        // Only successfully paid online orders qualify.
         if (payment.getMethod() != PaymentMethod.ONLINE_BANKING
                 || payment.getStatus() != PaymentStatus.SUCCESSFUL
                 || payment.getPaidAt() == null

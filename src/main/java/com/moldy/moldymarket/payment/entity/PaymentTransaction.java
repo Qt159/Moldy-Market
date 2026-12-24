@@ -89,9 +89,11 @@ public class PaymentTransaction {
     @Column(name = "processed", nullable = false)
     boolean processed;
 
-    public void recordMatch(String paymentCode, MatchStatus status){
-        this.paymentCode = paymentCode;
-        this.matchStatus = status;
+    public void markRefunded(Instant now) {
+        this.matchStatus = MatchStatus.REFUNDED;
+        this.reconciliationRequired = false;
+        this.reconciledAt = now;
+        this.processed = true;
     }
 
     public void recordOutcome(String referenceCode, MatchStatus status, boolean reconciliationRequired,

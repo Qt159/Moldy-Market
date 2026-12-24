@@ -21,6 +21,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.moldy.moldymarket.PostgresTestConfiguration;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -45,6 +47,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
+        "security.jwt.secret=postgres-integration-test-only-secret",
+        "admin.password=postgres-test-only",
+        "notifications.outbox.enabled=false",
         "checkout.expiration.enabled=false",
         "sePay.bank.name=VCB", "sePay.bank.account=0000000001",
         "sePay.webhook.secret-key=store-orders-test-only",
@@ -52,6 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @Transactional
+@Import(PostgresTestConfiguration.class)
 class StoreOrderHttpIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired OrderFundsService funds;

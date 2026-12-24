@@ -32,7 +32,7 @@ public class OutboxPublisher {
             OutboxRepository repository,
             NotificationPublisher publisher,
             ObjectMapper objectMapper,
-            @Value("${outbox.publisher.batch-size:20}") int batchSize,
+            @Value("${outbox.publisher.batch-size:10}") int batchSize,
             @Value("${outbox.publisher.max-retries:12}") int maxRetries,
             @Value("${outbox.publisher.initial-retry-delay:5s}") Duration initialDelay,
             @Value("${outbox.publisher.max-retry-delay:1h}") Duration maxDelay,

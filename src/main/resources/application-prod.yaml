@@ -10,7 +10,7 @@ spring:
   jpa:
     # Keep schema changes operator-controlled until the RDS schema is inventoried.
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
   sql:
     init:
       mode: never

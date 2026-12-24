@@ -3,6 +3,8 @@ package com.moldy.moldymarket.order.service;
 import com.moldy.moldymarket.offer.repository.OfferRepository;
 
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
+import com.moldy.moldymarket.order.entity.CheckoutVoucher;
+import com.moldy.moldymarket.order.repository.CheckoutVoucherRepository;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderItem;
 import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
@@ -41,6 +43,7 @@ class CheckoutExpirationServiceTest {
     @Mock PaymentRepository paymentRepository;
     @Mock ProductRepository productRepository;
     @Mock VoucherService voucherService;
+    @Mock CheckoutVoucherRepository checkoutVoucherRepository;
     @Mock OfferRepository offerRepository;
     @InjectMocks CheckoutExpirationService service;
 
@@ -136,13 +139,16 @@ class CheckoutExpirationServiceTest {
     @Test
     void releasesReservedVoucherWhenCheckoutExpires() {
         UUID voucherId = UUID.randomUUID();
-        checkout.setVoucherId(voucherId);
+        var voucher = mock(CheckoutVoucher.class);
+        when(voucher.getVoucherId()).thenReturn(voucherId);
+        when(checkoutVoucherRepository.findAllByCheckoutGroupId(checkoutId)).thenReturn(List.of(voucher));
         Product product = reservedProduct(checkoutId, deadline.minusSeconds(900));
         when(paymentRepository.findByCheckoutGroupIdForUpdate(checkoutId)).thenReturn(Optional.of(payment));
         when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(product));
 
         assertThat(service.expire(checkoutId, deadline)).isTrue();
-        verify(voucherService).releaseReservation(voucherId);
+        verify(voucherService).releaseReservations(List.of(voucherId));
+        verify(voucherService).releaseRedemption(checkoutId);
     }
 
     private Product reservedProduct(UUID ownerCheckoutId, Instant reservedAt) {

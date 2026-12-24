@@ -1,5 +1,7 @@
 package com.moldy.moldymarket.order.service;
 
+import com.moldy.moldymarket.store.entity.Store;
+import com.moldy.moldymarket.store.repository.StoreRepository;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
@@ -18,6 +20,7 @@ import com.moldy.moldymarket.payment.entity.Payment;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
 import com.moldy.moldymarket.user.entity.User;
+import com.moldy.moldymarket.user.entity.UserStatus;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.moldymarket.wallet.enums.EvidenceKind;
 import com.moldy.moldymarket.wallet.repository.EscrowHoldRepository;
@@ -47,6 +50,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class OrderFundsServiceTest {
 
+    @Mock StoreRepository storeRepository;
     @Mock OrderRepository orderRepository;
     @Mock OrderFundsRepository fundsRepository;
     @Mock EscrowHoldRepository escrowHoldRepository;
@@ -804,6 +808,12 @@ class OrderFundsServiceTest {
 
     //helpers
     private Payment prepareSellerCancelledOnlineOrder() {
+        Payment payment = preparePaidOnlineOrder();
+        order.cancelBySeller(CancelReasonCode.PRODUCT_DAMAGED, "Product was damaged during packaging.", now);
+        return payment;
+    }
+
+    private Payment preparePaidOnlineOrder() {
         UUID checkoutId = UUID.randomUUID();
 
         CheckoutGroup checkout = CheckoutGroup.builder()
@@ -825,12 +835,6 @@ class OrderFundsServiceTest {
         order.setReturnDeadline(null);
         order.setPaidAt(now.minusSeconds(60));
 
-        order.cancelBySeller(
-                CancelReasonCode.PRODUCT_DAMAGED,
-                "Product was damaged during packaging.",
-                now
-        );
-
         Payment payment = Payment.builder()
                 .checkoutGroupId(checkoutId)
                 .payerId(order.getBuyerId())
@@ -843,5 +847,82 @@ class OrderFundsServiceTest {
         payment.setPaidAt(now.minusSeconds(60));
 
         return payment;
+    }
+
+    @Test
+    void paidPendingRefundChecksPermanentStoreOwnerLockAndCreditsOnce() {
+        Payment payment = preparePaidOnlineOrder();
+        UUID owner = UUID.randomUUID();
+        UUID storeId = UUID.randomUUID();
+        order.setStoreId(storeId);
+        when(storeRepository.findById(storeId)).thenReturn(Optional.of(
+                new Store(owner, "Shop", "description", "Address")));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        User storeOwner = new User();
+        storeOwner.setId(owner);
+        storeOwner.setStatus(UserStatus.ACTIVE);
+        when(userRepository.findByIdForUpdate(owner)).thenReturn(Optional.of(storeOwner));
+
+        assertThatThrownBy(() -> service.refundPendingOrderOfLockedSeller(orderId, payment))
+                .isInstanceOf(AppException.class);
+        storeOwner.lock(adminId, "Temporary lock", now, now.plusSeconds(3600));
+        assertThatThrownBy(() -> service.refundPendingOrderOfLockedSeller(orderId, payment))
+                .isInstanceOf(AppException.class);
+        verifyNoInteractions(fundsRepository, walletService);
+
+        storeOwner.setStatus(UserStatus.ACTIVE);
+        storeOwner.lock(adminId, "Permanent lock", now);
+        when(fundsRepository.findByOrderIdForUpdate(orderId)).thenReturn(Optional.of(funds));
+        service.refundPendingOrderOfLockedSeller(orderId, payment);
+        assertThatThrownBy(() -> service.refundPendingOrderOfLockedSeller(orderId, payment))
+                .isInstanceOf(AppException.class);
+        assertThat(funds.getState()).isEqualTo(OrderFunds.State.REFUNDED);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.REFUNDED);
+        assertThat(order.getCancelledBy()).isEqualTo(CancelledBy.ADMIN);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCESSFUL);
+        verify(walletService).creditOrderAdminRefund(order.getBuyerId(), orderId,
+                order.getOrderCode(), order.getTotalAmount());
+    }
+
+    @Test
+    void pendingRefundRejectsUnsuccessfulPaymentBeforeTouchingFunds() {
+        Payment paid = preparePaidOnlineOrder();
+        Payment payment = Payment.builder().method(PaymentMethod.ONLINE_BANKING)
+                .checkoutGroupId(paid.getCheckoutGroupId()).payerId(paid.getPayerId())
+                .amount(paid.getAmount()).build();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        assertThatThrownBy(() -> service.refundPendingOrderOfLockedSeller(orderId, payment))
+                .isInstanceOf(AppException.class);
+        verifyNoInteractions(fundsRepository, walletService);
+    }
+
+    @Test
+    void refundCancelledOrder_creditsBuyerWalletAndMarksOrderAndFundsRefunded() {
+        UUID orderId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        Order order = Order.builder()
+                .buyerId(buyerId)
+                .sellerId(UUID.randomUUID())
+                .orderCode("ORD-10003")
+                .totalAmount(BigDecimal.valueOf(900_000))
+                .build();
+        ReflectionTestUtils.setField(order, "id", orderId);
+        order.setStatus(OrderStatus.SHIPPING);
+        order.setPaidAt(now.minusSeconds(3600));
+
+        OrderFunds funds = new OrderFunds(orderId, BigDecimal.valueOf(900_000), order.getPaidAt());
+
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(fundsRepository.findByOrderIdForUpdate(orderId)).thenReturn(Optional.of(funds));
+
+        service.refundCancelledOrder(orderId);
+
+        assertThat(funds.getState()).isEqualTo(OrderFunds.State.REFUNDED);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.REFUNDED);
+        assertThat(order.getCancelledAt()).isNotNull();
+        verify(walletService).creditOrderAdminRefund(
+                buyerId, orderId, "ORD-10003", BigDecimal.valueOf(900_000));
     }
 }

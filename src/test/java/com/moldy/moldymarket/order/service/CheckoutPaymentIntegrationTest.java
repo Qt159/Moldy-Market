@@ -24,6 +24,7 @@ import com.moldy.moldymarket.order.enums.*;
 import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.payment.enums.*;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
+import com.moldy.moldymarket.payment.service.AdminPaymentTransactionService;
 import com.moldy.moldymarket.payment.service.PaymentTransactionService;
 import com.moldy.moldymarket.payment.webhook.IncomingTransfer;
 import com.moldy.moldymarket.product.entity.*;
@@ -54,6 +55,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -81,6 +83,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @Testcontainers
+@DirtiesContext
 class CheckoutPaymentIntegrationTest {
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16");
@@ -104,6 +107,7 @@ class CheckoutPaymentIntegrationTest {
 
     @Autowired CheckoutGroupService checkoutService;
     @Autowired PaymentTransactionService transferService;
+    @Autowired AdminPaymentTransactionService reconciliation;
     @Autowired PaymentRepository payments;
     @Autowired OrderService orders;
     @Autowired OrderFundsService fundsService;
@@ -234,7 +238,74 @@ class CheckoutPaymentIntegrationTest {
                     .isEqualTo(CheckoutGroupStatus.PENDING_PAYMENT);
             assertThat(em.createQuery("select t.matchStatus from PaymentTransaction t where t.externalId=:id",
                     MatchStatus.class).setParameter("id", valid.externalId()).getSingleResult())
-                    .isEqualTo(MatchStatus.IGNORED);
+                    .isEqualTo(MatchStatus.ACCOUNT_MISMATCH);
+        });
+        authenticate(buyerEmail, "ADMIN");
+        var pending = reconciliation.listTransactions(MatchStatus.ACCOUNT_MISMATCH, true,
+                org.springframework.data.domain.PageRequest.of(0, 20));
+        assertThat(pending.content()).extracting(row -> row.externalId()).contains(valid.externalId());
+    }
+
+    @Test void contentOnlyTransferCanBeReconciledOnceAndLeavesTheQueue() {
+        var checkout = create(PaymentMethod.ONLINE_BANKING, List.of(productIds.get(0)));
+        var valid = incoming(checkout.id());
+        transferService.process(new IncomingTransfer(valid.provider(), valid.externalId(),
+                valid.transactionTime(), valid.accountNumber(), valid.gateway(), null,
+                "Transfer " + valid.paymentCode(), null, null, TransferType.IN, BigDecimal.ONE, null, "{}"));
+        authenticate(otherSellerEmail, "ADMIN");
+        var page = org.springframework.data.domain.PageRequest.of(0, 20);
+        var row = reconciliation.listTransactions(null, true, page).content().stream()
+                .filter(t -> t.externalId().equals(valid.externalId())).findFirst().orElseThrow();
+        assertThat(row.payerId()).isEqualTo(buyerId);
+        assertThat(row.matchStatus()).isEqualTo(MatchStatus.AMOUNT_MISMATCH);
+        reconciliation.refundToBuyerWallet(row.id(), null);
+        assertThatThrownBy(() -> reconciliation.refundToBuyerWallet(row.id(), null))
+                .isInstanceOf(AppException.class).hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_PAYMENT_STATE);
+        assertThat(balance(buyerId)).isEqualByComparingTo("1");
+        assertThat(reconciliation.listTransactions(null, true, page).content())
+                .noneMatch(t -> t.id().equals(row.id()));
+    }
+
+    @Test void simultaneousAdminCancellationsOfPaidPendingOrderRefundOnlyOnce() throws Exception {
+        var checkout = create(PaymentMethod.ONLINE_BANKING, List.of(productIds.get(0)));
+        UUID orderId = checkout.orders().get(0).id();
+        transferService.process(incoming(checkout.id()));
+        tx.executeWithoutResult(status -> em.find(User.class, sellerId)
+                .lock(otherSellerId, "Permanent lock", Instant.now()));
+        var start = new CountDownLatch(1);
+        Callable<Boolean> cancel = () -> {
+            authenticate(otherSellerEmail, "ADMIN");
+            try {
+                start.await();
+                orders.cancelOrderByAdmin(orderId, "Seller permanently locked");
+                return true;
+            } catch (AppException e) {
+                assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_ORDER_STATE);
+                return false;
+            } finally {
+                SecurityContextHolder.clearContext();
+            }
+        };
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(cancel);
+            var second = pool.submit(cancel);
+            start.countDown();
+            assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(balance(buyerId)).isEqualByComparingTo("10");
+        assertThat(walletTransactions.existsByIdempotencyKey("admin-order-refund:" + orderId)).isTrue();
+        assertThat(fundsRepository.findById(orderId).orElseThrow().getState()).isEqualTo(OrderFunds.State.REFUNDED);
+        tx.executeWithoutResult(status -> {
+            Order refunded = em.find(Order.class, orderId);
+            assertThat(refunded.getStatus()).isEqualTo(OrderStatus.REFUNDED);
+            assertThat(refunded.getCancelReason()).isEqualTo("Seller permanently locked");
+            assertThat(em.find(Product.class, productIds.get(0)).getStatus()).isEqualTo(ProductStatus.ACTIVE);
+            assertThat(payments.findByCheckoutGroupId(checkout.id()).orElseThrow().getStatus())
+                    .isEqualTo(PaymentStatus.SUCCESSFUL);
         });
     }
 

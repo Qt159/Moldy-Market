@@ -136,7 +136,7 @@ class AuthControllerTest {
                         containsString("Max-Age=2592000"),
                         containsString("Secure"),
                         containsString("HttpOnly"),
-                        containsString("SameSite=Lax"))))
+                        containsString("SameSite=None"))))
                 .andExpect(jsonPath("$.data.accessToken").value("login-access"))
                 .andExpect(jsonPath("$.data.refreshToken").doesNotHaveJsonPath());
 

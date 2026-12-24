@@ -1,7 +1,6 @@
 package com.moldy.moldymarket.payment.webhook;
 
 import com.moldy.moldymarket.common.exception.AppException;
-import com.moldy.moldymarket.payment.dto.request.PaymentTransactionWebhookRequest;
 import com.moldy.moldymarket.payment.webhook.sepay.SePayWebhookProvider;
 import com.moldy.moldymarket.payment.webhook.sepay.SePayWebhookVerifier;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,11 +11,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
 
 /**
  * Comprehensive test suite for PAY-004: Null Gateway and Required Field Validation
@@ -113,7 +109,6 @@ class SePayWebhookValidationTest {
                 }
                 """;
 
-        doNothing().when(verifier).verify(anyString(), any());
 
         IncomingTransfer transfer = provider.parse(payload);
 
@@ -372,7 +367,6 @@ class SePayWebhookValidationTest {
                 }
                 """;
 
-        doNothing().when(verifier).verify(anyString(), any());
 
         IncomingTransfer transfer = provider.parse(payload);
 
@@ -398,7 +392,6 @@ class SePayWebhookValidationTest {
                 }
                 """;
 
-        doNothing().when(verifier).verify(anyString(), any());
 
         IncomingTransfer transfer = provider.parse(payload);
 

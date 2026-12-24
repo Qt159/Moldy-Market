@@ -27,6 +27,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.moldy.moldymarket.PostgresTestConfiguration;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.hibernate.exception.ConstraintViolationException;
@@ -55,12 +57,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Ensures that duplicate payment callbacks don't result in double-processing or data inconsistency.
  */
 @SpringBootTest(properties = {
+        "security.jwt.secret=postgres-integration-test-only-secret",
+        "admin.password=postgres-test-only",
+        "sePay.bank.name=VCB",
         "checkout.expiration.enabled=false",
         "sePay.webhook.secret-key=payment-idempotency-test-secret",
         "sePay.bank.account=test-account",
         "notifications.outbox.enabled=false"
 })
 @AutoConfigureMockMvc
+@Import(PostgresTestConfiguration.class)
 class PaymentIdempotencyIntegrationTest {
 
     @Autowired CheckoutGroupService checkoutService;
@@ -176,11 +182,12 @@ class PaymentIdempotencyIntegrationTest {
                     .as("CheckoutGroup should be PAID after successful payment")
                     .isEqualTo(CheckoutGroupStatus.PAID);
 
-            // All orders should be CONFIRMED
+            // Payment alone must not bypass seller confirmation.
+            assertThat(group.getOrders()).isNotEmpty();
             group.getOrders().forEach(order ->
                     assertThat(order.getStatus())
-                            .as("Order should be CONFIRMED")
-                            .isEqualTo(OrderStatus.CONFIRMED)
+                            .as("Paid order should wait for the seller")
+                            .isEqualTo(OrderStatus.PENDING_CONFIRMED)
             );
 
             // Product should be SOLD

@@ -1,9 +1,11 @@
 package com.moldy.moldymarket.order.controller;
 
 import com.moldy.moldymarket.common.response.ApiResponse;
+import com.moldy.moldymarket.order.dto.request.AdminCancelOrderRequest;
 import com.moldy.moldymarket.order.dto.response.OrderResponse;
 import com.moldy.moldymarket.order.service.OrderService;
 import com.moldy.moldymarket.security.PermissionConstants;
+import jakarta.validation.Valid;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -69,6 +71,15 @@ public class OrderController {
     @PostMapping("/admin/{orderId}/cod-collected")
     ResponseEntity<ApiResponse<OrderResponse>> receivedCOD(@PathVariable UUID orderId){
         return ResponseEntity.ok(ApiResponse.success(orderService.receivedCOD(orderId)));
+    }
+
+    @PreAuthorize("hasAuthority('" + PermissionConstants.ADMIN_PORTAL_ACCESS + "')")
+    @PostMapping("/admin/{orderId}/cancel")
+    ResponseEntity<ApiResponse<OrderResponse>> cancelByAdmin(
+            @PathVariable UUID orderId,
+            @Valid @RequestBody(required = false) AdminCancelOrderRequest request) {
+        String reason = request == null ? null : request.reason();
+        return ResponseEntity.ok(ApiResponse.success(orderService.cancelOrderByAdmin(orderId, reason)));
     }
 
 

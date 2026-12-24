@@ -271,6 +271,71 @@ class OrderLifecycleTest {
         assertThatThrownBy(()->service.cancelOrderFromBuyer(orderId)).isInstanceOf(RuntimeException.class);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
     }
+    @Test void adminRefundOfPaidPendingOrderRequiresReasonAndRestoresSoldProductOnce() {
+        UUID adminId = UUID.randomUUID();
+        user.setId(adminId);
+        checkout.setStatus(CheckoutGroupStatus.PAID);
+        payment.setMethod(PaymentMethod.ONLINE_BANKING);
+        payment.setStatus(PaymentStatus.SUCCESSFUL);
+        payment.setPaidAt(Instant.now());
+        order.setPaidAt(payment.getPaidAt());
+        product.completeReservationFor(checkoutId, payment.getPaidAt());
+        assertThat(product.getStatus()).isEqualTo(ProductStatus.SOLD);
+        assertThatThrownBy(() -> service.cancelOrderByAdmin(orderId, "  "))
+                .isInstanceOf(com.moldy.moldymarket.common.exception.AppException.class);
+        verifyNoInteractions(orderFundsService, products, audit);
+        doAnswer(call -> {
+            order.setStatus(OrderStatus.REFUNDED);
+            return null;
+        }).when(orderFundsService).refundPendingOrderOfLockedSeller(orderId, payment);
+
+        service.cancelOrderByAdmin(orderId, "  Seller permanently locked  ");
+        assertThatThrownBy(() -> service.cancelOrderByAdmin(orderId, "Duplicate"))
+                .isInstanceOf(com.moldy.moldymarket.common.exception.AppException.class);
+        assertThat(order.getCancelReason()).isEqualTo("Seller permanently locked");
+        assertThat(order.getCancelReasonCode()).isEqualTo(CancelReasonCode.OTHER);
+        assertThat(product.getStatus()).isEqualTo(ProductStatus.ACTIVE);
+        assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.PAID);
+        verify(products).findByIdForUpdate(productId);
+        verify(orderFundsService).refundPendingOrderOfLockedSeller(orderId, payment);
+        verify(offerRepository).findAllByCheckoutGroupIdAndProductIdIn(checkoutId, List.of(productId));
+        verify(audit).record(Action.ORDER_ADMIN_CANCEL, orderId, OrderStatus.PENDING_CONFIRMED, OrderStatus.REFUNDED);
+        verify(applicationEventPublisher).publishEvent(new OrderStatusChangedEvent(
+                orderId, buyerId, order.getSellerId(), adminId, OrderStatus.PENDING_CONFIRMED, OrderStatus.REFUNDED));
+    }
+
+    @Test void adminCanCancelAndRefundPaidOnlineOrderStuckInShipping() {
+        UUID adminId = UUID.randomUUID();
+        user.setId(adminId);
+        checkout.setStatus(CheckoutGroupStatus.PAID);
+        payment.setMethod(PaymentMethod.ONLINE_BANKING);
+        payment.setStatus(PaymentStatus.SUCCESSFUL);
+        order.setStatus(OrderStatus.SHIPPING);
+        order.setPaidAt(Instant.now().minusSeconds(3600));
+
+        service.cancelOrderByAdmin(orderId, "Package lost in transit");
+
+        verify(orderFundsService).refundCancelledOrder(orderId);
+        assertThat(order.getCancelReason()).isEqualTo("Package lost in transit");
+        verify(audit).record(Action.ORDER_ADMIN_CANCEL, orderId, OrderStatus.SHIPPING, OrderStatus.REFUNDED);
+        verify(applicationEventPublisher).publishEvent(new OrderStatusChangedEvent(
+                orderId, buyerId, order.getSellerId(), adminId, OrderStatus.SHIPPING, OrderStatus.REFUNDED));
+    }
+    @Test void adminCanCancelUnpaidCodOrderStuckInShippingAndReleaseHold() {
+        UUID adminId = UUID.randomUUID();
+        user.setId(adminId);
+        order.setStatus(OrderStatus.SHIPPING);
+
+        service.cancelOrderByAdmin(orderId, "Buyer unreachable");
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(order.getCancelReason()).isEqualTo("Buyer unreachable");
+        assertThat(product.getReservedCheckoutId()).isNull();
+        assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.CANCELLED);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        verify(audit).record(Action.ORDER_ADMIN_CANCEL, orderId, OrderStatus.SHIPPING, OrderStatus.CANCELLED);
+        verifyNoInteractions(orderFundsService);
+    }
     private Order order(UUID id,UUID listingId,BigDecimal amount,OrderStatus status) {
         var value=Order.builder().buyerId(buyerId).sellerId(UUID.randomUUID()).storeId(storeId).totalAmount(amount).status(status).build();
         ReflectionTestUtils.setField(value,"id",id);

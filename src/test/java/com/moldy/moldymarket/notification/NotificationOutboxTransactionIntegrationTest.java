@@ -1,6 +1,8 @@
 package com.moldy.moldymarket.notification;
 
 import com.moldy.moldymarket.notification.listener.NotificationEventListener;
+import com.moldy.moldymarket.notification.publisher.NotificationPublisher;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.entity.UserStatus;
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -17,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.annotation.Propagation;
+import org.springframework.test.annotation.DirtiesContext;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -36,9 +40,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "sePay.webhook.secret-key=outbox-test-only",
         "security.jwt.secret=outbox-test-secret-with-at-least-32-bytes",
         "admin.password=outbox-test-only",
-        "notifications.outbox.enabled=true"
+        "notifications.outbox.enabled=true",
+        "outbox.publisher.interval=1h"
 })
 @Testcontainers
+@DirtiesContext
+@Import({NotificationOutboxTransactionIntegrationTest.TransactionalPublisher.class,
+        NotificationOutboxTransactionIntegrationTest.TransactionFixture.class})
 class NotificationOutboxTransactionIntegrationTest {
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16");
@@ -51,6 +59,7 @@ class NotificationOutboxTransactionIntegrationTest {
         properties.add("spring.jpa.hibernate.ddl-auto", () -> "create");
     }
 
+    @MockitoBean NotificationPublisher queue;
     @Autowired JdbcTemplate jdbc;
     @Autowired ApplicationEventPublisher events;
     @Autowired TransactionalPublisher publisher;
