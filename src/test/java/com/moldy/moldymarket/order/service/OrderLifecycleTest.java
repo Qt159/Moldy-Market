@@ -5,6 +5,7 @@ import com.moldy.moldymarket.adminaudit.AdminAuditService;
 import com.moldy.moldymarket.cart.service.CartService;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
+import com.moldy.moldymarket.order.entity.CheckoutVoucher;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderItem;
 import com.moldy.moldymarket.order.enums.*;
@@ -38,6 +39,7 @@ import static org.mockito.Mockito.*;
 class OrderLifecycleTest {
     @Mock OrderRepository orders;
     @Mock CheckoutGroupRepository checkouts;
+    @Mock CheckoutVoucherRepository checkoutVouchers;
     @Mock PaymentRepository payments;
     @Mock ProductRepository products;
     @Mock StoreAccessGuard storeAccess;
@@ -83,13 +85,15 @@ class OrderLifecycleTest {
     void lockingSellerCancelsTheirPendingConfirmationCodOrdersAndReleasesTheHold() {
         var adminId = UUID.randomUUID();
         var voucherId = UUID.randomUUID();
-        checkout.setVoucherId(voucherId);
+        var voucher = mock(CheckoutVoucher.class);
+        when(voucher.getVoucherId()).thenReturn(voucherId);
+        when(checkoutVouchers.findAllByCheckoutGroupId(checkoutId)).thenReturn(List.of(voucher));
         when(orders.findPendingConfirmedIdsOfSeller(ownerId)).thenReturn(List.of(orderId));
 
         int n = service.cancelPendingConfirmedOrdersOfSeller(ownerId, adminId);
 
         assertThat(n).isEqualTo(1);
-        verify(voucherService).restoreConsumed(voucherId);
+        verify(voucherService).restoreConsumedVouchers(List.of(voucherId));
         verify(voucherService).releaseRedemption(checkoutId);
         verify(offerRepository).findAllByCheckoutGroupIdAndProductIdIn(checkoutId, List.of(productId));
         assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);

@@ -1,6 +1,7 @@
 package com.moldy.moldymarket.order.dto.response;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.moldy.moldymarket.order.enums.CancelledBy;
+import com.moldy.moldymarket.order.enums.CancelReasonCode;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
@@ -34,5 +35,9 @@ public record OrderResponse(
         List<OrderItemResponse> items,
         PaymentMethod paymentMethod,
         PaymentStatus paymentStatus,
-        Instant paidAt) {
+        Instant paidAt,
+        CancelledBy cancelledBy,
+        CancelReasonCode cancelReasonCode,
+        String cancelReason,
+        BigDecimal refundedAmount) {
 }
