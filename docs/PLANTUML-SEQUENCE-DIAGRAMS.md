@@ -62,13 +62,13 @@ else Mã OTP hợp lệ
     AC --> U : 200 OK
 end
 
-== 3. Đăng nhập và Xoay vòng Refresh Token ==
-U -> AC : POST /api/v1/auth/login (Header: X-Moldy-Auth: 1)
+== 3. Đăng nhập và Xoay vòng Refresh Token (Dual Portal Cookie) ==
+U -> AC : POST /api/v1/auth/login (Header: X-Moldy-Auth: 1 hoặc admin)
 AC -> AS : login(request, clientIp)
 AS -> RL : check(LOGIN_PER_IP & LOGIN_PER_ACCOUNT)
-AS -> DB : Xác thực BCrypt & nạp UserDetails
+AS -> DB : Xác thực BCrypt & kiểm tra ACTIVE / unlocked
 AS -> RTS : issueToken(user) -> lưu SHA-256 tokenHash (30 ngày)
-AC --> U : 200 OK (accessToken 15m + Set-Cookie: moldy_refresh HttpOnly, SameSite=Strict)
+AC --> U : 200 OK (accessToken 15m + Set-Cookie: moldy_refresh / moldy_admin_refresh HttpOnly, SameSite=Lax)
 @enduml
 ```
 
@@ -121,34 +121,44 @@ PC --> U : 201 Created (ProductResponse)
 @enduml
 ```
 
-### SD-03: Định giá sản phẩm tự động (AutoPricingService)
+### SD-03: Tra cứu biến thể & Giá tham chiếu thị trường hỗ trợ Đăng tin và Thẩm định (CatalogService & ReferencePrice)
 ```plantuml
 @startuml
-title SD-03: Định giá sản phẩm tự động (AutoPricingService)
+title SD-03: Tra cứu biến thể & Giá tham chiếu thị trường hỗ trợ Đăng tin và Thẩm định
 autonumber
 skinparam style strictuml
 skinparam sequenceMessageAlign center
 
-actor "Người bán" as U
-participant "AutoPricingController" as APC
-participant "AutoPricingService" as APS
-participant "DepreciationFactorHelper /\nPricingCalculationHelper" as PCH
-database "PostgreSQL" as DB
+actor "Người bán / Thẩm định viên" as U
+participant "CatalogController" as CC
+participant "CatalogService" as CS
+participant "AppraisalRequestService" as ARS
+database "PostgreSQL\n(catalog_* / reference_prices)" as DB
 
-U -> APC : POST /api/pricing/auto (categoryId, modelId, origin, usageMonths, conditionLevel, warrantyStatus)
-APC -> APS : calculatePrice(sellerId, request)
-APS -> DB : Kiểm tra xuất xứ OFFICIAL_VN, danh mục (Điện thoại/Laptop) & tìm ReferencePriceEntity theo modelId
-alt Không thuộc diện định giá tự động hoặc chưa có giá tham chiếu
-    APS -> DB : save(PricingRequestEntity status=MANUAL_REQUIRED)
-    APS --> APC : AutoPricingResponse (status=MANUAL_REQUIRED, reason)
-    APC --> U : 200 OK (Khuyến nghị chuyển sang thẩm định thủ công)
-else Đủ điều kiện định giá tự động
-    APS -> PCH : Tra hệ số khấu hao k_dep (theo tháng), k_cond (tình trạng), k_war (bảo hành)
-    PCH --> APS : Tính P = round_10000(P_ref * k_dep * k_cond * k_war)
-    APS -> DB : save(PricingRequestEntity status=SUCCESS, suggestedPrice, các hệ số)
-    APS --> APC : AutoPricingResponse (suggestedPrice, referencePrice, factors)
-    APC --> U : 200 OK (Giá đề xuất tham khảo)
+note over CC, ARS : Phân hệ Auto-Pricing đã hủy bỏ; hệ thống dùng giá thị trường Chợ Tốt\nvà bảng reference_prices làm dữ liệu tham chiếu cho Người bán & Appraiser.
+
+U -> CC : GET /api/v1/catalog/variants?categoryId={id}
+CC -> CS : variants(categoryId)
+CS -> DB : JOIN catalog_variants & categories (status='ACTIVE')
+CC --> U : 200 OK (List<Variant>)
+
+U -> CC : GET /api/v1/catalog/variants/{key}/price-references
+CC -> CS : priceReferences(key)
+CS -> DB : Truy vấn catalog_price_observations (CHOTOT, 30 ngày, USED)
+alt Đủ >= 5 mẫu quan sát
+    CS --> CC : Tính medianPriceVnd & tối đa 5 sample URLs
+    CC --> U : 200 OK (List<PriceReference>)
+else Thiếu mẫu catalog (< 5 mẫu)
+    CC --> U : 200 OK ([])
 end
+
+== Bổ trợ giá tham chiếu trong chi tiết Yêu cầu thẩm định ==
+U -> ARS : GET /api/v1/appraisal-requests/{requestId}
+ARS -> CS : resolveReferencePrice() ưu tiên lấy medianPriceVnd theo catalogVariantKey
+opt Không có dữ liệu catalog Chợ Tốt
+    ARS -> DB : Khớp brand/model từ bảng reference_prices (Admin quản lý)
+end
+ARS --> U : 200 OK (AppraisalRequestResponse kèm referencePrice)
 @enduml
 ```
 
@@ -170,20 +180,26 @@ participant "AppraisalReviewService" as RVS
 database "PostgreSQL" as DB
 
 == 1. Tạo yêu cầu và ghép nối Thẩm định viên ==
-S -> ARS : POST /api/v1/appraisal-requests (create)
-ARS -> DB : save(AppraisalRequest status=OPEN)
-alt Người bán gửi lời mời trực tiếp
-    S -> AIS : POST /api/v1/appraisal-requests/{id}/invitations
-    AIS -> DB : save(AppraisalInvitation status=PENDING)
-    AP -> AIS : PATCH /api/v1/appraisal-invitations/{id}/accept
-    AIS -> AAS : createFromInvitation(invitation, appraiserId)
-else Appraiser ứng tuyển và người bán chọn
-    AP -> AIS : POST /api/v1/appraisal-requests/{id}/applications
-    AIS -> DB : save(AppraiserApplication status=PENDING)
-    S -> AAS : POST /api/v1/appraisal-assignments/select-appraiser
+alt Tin Store PENDING_APPRAISAL (Tự động mở & Direct Claim)
+    ARS -> DB : createForPendingListing(product) -> AppraisalRequest(OPEN)
+    AP -> AAS : POST /api/v1/appraisal-assignments/claim/{requestId}
+    AAS -> DB : lockShop & tạo Assignment(DIRECT_CLAIM, IN_PROGRESS) + AppraisalConversationService
+else Tin ACTIVE / HIDDEN (Mời trực tiếp hoặc Ứng tuyển)
+    S -> ARS : POST /api/v1/appraisal-requests (create)
+    ARS -> DB : save(AppraisalRequest status=OPEN)
+    alt Người bán gửi lời mời trực tiếp
+        S -> AIS : POST /api/v1/appraisal-requests/{id}/invitations
+        AIS -> DB : save(AppraisalInvitation status=PENDING)
+        AP -> AIS : PATCH /api/v1/appraisal-invitations/{id}/accept
+        AIS -> AAS : createFromInvitation(invitation, appraiserId)
+    else Appraiser ứng tuyển và người bán chọn
+        AP -> AIS : POST /api/v1/appraisal-requests/{id}/applications
+        AIS -> DB : save(AppraiserApplication status=PENDING)
+        S -> AAS : POST /api/v1/appraisal-assignments/select-appraiser?requestId=...
+    end
+    AAS -> DB : findByIdForUpdate(requestId) + AppraisalConversationService -> conversationId
+    AAS -> DB : save(AppraisalAssignment ASSIGNED), request.assign()
 end
-AAS -> DB : findByIdWithLock(requestId) [PESSIMISTIC_WRITE]
-AAS -> DB : save(AppraisalAssignment status=ASSIGNED), request.assign()
 AAS --> S : 201 Created (AppraisalAssignmentResponse)
 
 == 2. Thực hiện thẩm định và duyệt báo cáo (tối đa 3 lần từ chối) ==
@@ -208,10 +224,10 @@ RVS --> S : 201 Created (AppraisalReviewResponse)
 @enduml
 ```
 
-### SD-05: Luồng đàm phán giá sản phẩm (Thiết kế mở rộng — Offer / Negotiation)
+### SD-05: Luồng đàm phán giá sản phẩm & Đồng bộ Chat (OfferController + OfferChatEventListener)
 ```plantuml
 @startuml
-title SD-05: Luồng đàm phán giá sản phẩm (Thiết kế mở rộng — Offer / Negotiation)
+title SD-05: Luồng đàm phán giá sản phẩm & Đồng bộ Chat (OfferController + OfferChatEventListener)
 autonumber
 skinparam style strictuml
 skinparam sequenceMessageAlign center
@@ -219,28 +235,28 @@ skinparam sequenceMessageAlign center
 actor "Người mua" as B
 actor "Người bán / Chủ shop" as S
 participant "User Frontend" as FE
-participant "OfferController\n(Thiết kế mở rộng)" as OC
+participant "OfferController" as OC
 participant "OfferService" as OS
+participant "OfferChatEventListener" as OCEL
 database "PostgreSQL" as DB
 
-note over OC, OS : Phân hệ đàm phán giá thuộc phạm vi thiết kế mở rộng (Bảng 3.2),\nchưa kích hoạt endpoint trên nhánh chính.
 B -> FE : Nhập mức giá đề nghị trên trang chi tiết sản phẩm
-FE -> OC : POST /api/v1/offers (productId, offeredPrice)
-OC -> OS : createOffer(buyerId, request)
-OS -> DB : Kiểm tra Product đang ACTIVE và offeredPrice >= giá sàn cho phép
-OS -> DB : Lưu bản ghi Offer (status = PENDING, expiresAt = +24h)
-OS --> FE : 201 Created (OfferResponse)
+FE -> OC : POST /api/v1/offers (productId, price, note?)
+OC -> OS : createOffer(request) [@PreAuthorize OFFER_CREATE]
+OS -> DB : Khóa Product (ACTIVE, allowOffer=true), kiểm tra giá sàn & tối đa 3 lượt
+OS -> DB : Lưu Offer (status = PENDING, expiresAt = +24h, roundNumber)
+OS -> OCEL : OfferEvent (AFTER_COMMIT) -> tạo Message(offerId) & push /user/queue/messages
+OC --> FE : 201 Created (OfferResponse enriched)
 
 alt Người bán chấp nhận đề nghị
     S -> OC : PATCH /api/v1/offers/{id}/accept
-    OC -> OS : acceptOffer(sellerId, offerId)
-    OS -> DB : Cập nhật Offer (status = ACCEPTED), áp dụng mức giá thỏa thuận cho phiên đặt mua
-    OS --> S : 200 OK
-else Người bán từ chối hoặc hết hạn 24 giờ
-    S -> OC : PATCH /api/v1/offers/{id}/reject
-    OC -> OS : rejectOffer(sellerId, offerId)
-    OS -> DB : Cập nhật Offer (status = REJECTED / EXPIRED)
-    OS --> S : 200 OK
+    OC -> OS : accept(id) -> status=ACCEPTED, acceptedExpiresAt=+24h (+1h local)
+    OS -> OCEL : Cập nhật thẻ Offer qua STOMP /user/queue/messages
+    OC --> S : 200 OK (Áp dụng giá thỏa thuận khi Checkout, chặn Voucher OFF_010)
+else Trả giá ngược (Counter) hoặc Từ chối / Hủy / Hết hạn
+    S -> OC : POST /api/v1/offers/{id}/counter hoặc PATCH /reject
+    OC -> OS : supersede(counter) / reject -> cập nhật DB & phát OfferEvent
+    OC --> S : 201 / 200 OK
 end
 @enduml
 ```
@@ -281,18 +297,17 @@ CGS --> B : 200 OK (CheckoutResponse kèm mã QR VietQR)
 
 == 2. Nhận Webhook chuyển khoản từ SePay và chốt đơn đồng bộ ==
 B -> SP : Quét mã QR chuyển khoản ngân hàng
-SP -> PTC : POST /api/v1/payment_transactions/webhook/sepay (X-SePay-Signature)
-PTC -> PTC : SePayWebhookVerifier.verify(rawBody, signature, lệch <= 300s)
+SP -> PTC : POST /api/v1/payment_transactions/webhook/sepay (X-SePay-Signature hoặc Apikey)
+PTC -> PTC : SePayWebhookVerifier.verify(HMAC-SHA256 +/-300s hoặc Authorization: Apikey)
 PTC -> PTS : process(incomingTransfer)
 PTS -> DB : saveAndFlush(PaymentTransaction) [Unique(provider, external_id)]
 PTS -> DB : Khóa CheckoutGroup & Payment FOR UPDATE theo đúng thứ tự
 alt Khớp mã MM..., đúng số tiền, còn trong hạn 15 phút
     PTS -> DB : payment.setStatus(SUCCESSFUL), recordMatch(MATCHED)
     PTS -> CPS : publishEvent(PaymentCompletedEvent) [Đồng bộ trong cùng Transaction]
-    CPS -> DB : Khóa danh sách Product FOR UPDATE -> completeReservationFor() (Product -> SOLD)
-    CPS -> DB : Chuyển toàn bộ Order -> CONFIRMED, CheckoutGroup -> PAID
+    CPS -> DB : Khóa Product FOR UPDATE -> SOLD, Order -> CONFIRMED, tạo OrderFunds(HELD)
     opt Có giữ chỗ Voucher
-        CPS -> VS : finalizeReservation(voucherId)
+        CPS -> VS : finalizeReservation(voucherCode, userId)
     end
     CPS -> CS : removePurchasedItems(buyerId, productIds)
     PTC --> SP : 200 OK
@@ -331,22 +346,19 @@ OC -> OS : startShipping(orderId) -> Order.status = SHIPPING, shippedAt = now
 AD -> OC : PATCH /api/v1/orders/admin/{orderId}/mark-delivered [@IsAdmin]
 OC -> OS : markDelivered(orderId) -> Order.status = DELIVERED, deliveredAt = now
 
-== 2. Người mua xác nhận đã nhận hàng và giải ngân cho người bán ==
-B -> OC : POST /api/v1/orders/buyer/{orderId}/confirm-received
-OC -> OS : confirmReceivedByBuyer(orderId)
-OS -> DB : lockOrder(orderId) [Khóa CheckoutGroup & Payment FOR UPDATE]
-OS -> OS : Kiểm tra người mua sở hữu đơn & Order.status == DELIVERED
-opt Đơn chưa ghi nhận paidAt (ví dụ COD người mua bấm nhận hàng)
-    OS -> DB : Khóa Product FOR UPDATE -> completeReservationFor() (Product -> SOLD)
-    OS -> DB : order.setPaidAt(now), updateCodGroup(), xóa món đã mua khỏi Cart
+== 2. Xác nhận hoàn tất (Buyer hoặc Auto 72h) & Giải ngân sau 7 ngày (OrderFundsScheduler) ==
+alt Người mua xác nhận đã nhận hàng
+    B -> OC : POST /api/v1/orders/buyer/{orderId}/confirm-received
+else Quá 72 giờ kể từ deliveredAt
+    OS -> OS : OrderCompletionScheduler.autoCompleteDeliveredOrders()
 end
-OS -> DB : order.confirmReceived() [status = COMPLETED, completedAt = now, returnDeadline = +7 ngày]
-OS -> WS : creditSellerPayout(sellerId, orderId, orderCode, totalAmount)
-WS -> DB : Kiểm tra idempotencyKey = "order-payout:" + orderId
-WS -> DB : findByUserIdForUpdate(sellerId) -> availableBalance += totalAmount
-WS -> DB : save(WalletTransaction type=CAPTURE, refType=ORDER_PAYOUT)
+OS -> DB : lockOrder(orderId) -> Order.status = COMPLETED, returnDeadline = +7 ngày
 OS -> OS : publishEvent(OrderStatusChangedEvent -> COMPLETED)
-OS --> B : 200 OK (OrderResponse)
+
+... Sau khi quá returnDeadline (+7 ngày) & không có Dispute OPEN ...
+OS -> WS : OrderFundsScheduler (@Scheduled 60s) -> OrderFundsService.releaseIfDue(orderId)
+WS -> DB : Kiểm tra OrderFunds(HELD) -> chuyển CAPTURED, gọi WalletService.creditSellerPayout
+WS -> DB : availableBalance += sellerPayoutAmount, save(WalletTransaction idempotency="order-payout:"+orderId)
 
 == 3. Người mua đánh giá gian hàng sau khi đơn COMPLETED ==
 B -> SRS : POST /api/v1/reviews (orderId, rating 1..5, comment)
@@ -368,14 +380,14 @@ actor "Người mua" as B
 actor "Admin" as AD
 participant "DisputeController" as DC
 participant "DisputeService" as DS
-participant "OrderService" as OS
+participant "OrderFundsService" as OFS
 participant "WalletService" as WS
 database "PostgreSQL" as DB
 
 == 1. Người mua gửi yêu cầu khiếu nại trong thời hạn 7 ngày ==
-B -> DC : POST /api/v1/disputes (orderId, reason, description, imageUrls)
+B -> DC : POST /api/v1/disputes (orderId, reason, description, evidenceFileIds)
 DC -> DS : createDispute(request)
-DS -> DB : findById(orderId) -> Order
+DS -> DB : lockOrder(orderId) -> Order
 alt Order.status != COMPLETED hoặc không phải chủ đơn
     DS --> B : 400 INVALID_ORDER_STATE / 404 ORDER_NOT_EXISTED
 else Instant.now() > order.returnDeadline (quá 7 ngày)
@@ -383,34 +395,26 @@ else Instant.now() > order.returnDeadline (quá 7 ngày)
 else Đang có tranh chấp chưa hủy
     DS --> B : 409 DISPUTE_EXISTED
 else Hợp lệ
-    DS -> DB : save(DisputeRequest status=PENDING_APPROVAL)
-    DS -> DB : orderRepository.markDisputed(orderId) [Order.status -> DISPUTED]
+    DS -> DB : save(DisputeRequest status=OPEN) & markDisputed(orderId) [Order -> DISPUTED]
     DS --> B : 201 Created (DisputeResponse)
 end
 
-opt Người mua tự hủy khiếu nại khi đang chờ duyệt
+opt Người mua tự hủy khiếu nại khi đang OPEN
     B -> DC : POST /api/v1/disputes/{orderId}/cancel
-    DC -> DS : cancelMyDispute(orderId)
-    DS -> DB : orderRepository.revertDisputed(orderId) [Order.status -> COMPLETED]
-    DS -> DB : disputeRequest.cancel() [status -> CANCELLED]
+    DC -> DS : cancelMyDispute(orderId) -> Order -> COMPLETED, Dispute -> CANCELLED
     DS --> B : 200 OK (DisputeResponse)
 end
 
 == 2. Admin xem xét và ra quyết định phân xử ==
-AD -> DC : PATCH /api/v1/disputes/admin/{id}/review (decision, note) [@IsAdmin]
+AD -> DC : PATCH /api/v1/disputes/admin/{id}/review (decision, note) [DISPUTE_ADJUDICATE]
 DC -> DS : giveDecisionForDispute(id, request)
 alt decision == APPROVE (Chấp thuận khiếu nại của người mua)
     DS -> DB : disputeRequest.approve(adminId, note) [status -> APPROVED]
-    DS -> OS : refundDisputeOrder(orderId)
-    OS -> DB : orderRepository.markRefunded(orderId) [Order.status -> REFUNDED]
-    DS -> WS : creditDisputeRefund(buyerId, orderId, orderCode, totalAmount)
-    WS -> DB : Kiểm tra idempotencyKey = "dispute-refund:" + orderId
-    WS -> DB : findByUserIdForUpdate(buyerId) -> availableBalance += totalAmount
-    WS -> DB : save(WalletTransaction type=REFUND, refType=DISPUTE_REFUND)
+    DS -> OFS : refundDisputedOrder(orderId) [OrderFunds -> REFUNDED, Order -> REFUNDED]
+    OFS -> WS : creditDisputeRefund(buyerId, orderId, orderCode, buyerPaidAmount)
+    WS -> DB : idempotencyKey = "dispute-refund:" + orderId -> availableBalance += buyerPaidAmount
 else decision == REJECT (Bác bỏ khiếu nại)
-    DS -> DB : disputeRequest.reject(adminId, note) [status -> REJECTED]
-    DS -> OS : completeDisputeOrder(orderId)
-    OS -> DB : orderRepository.revertDisputed(orderId) [Order.status -> COMPLETED]
+    DS -> DB : disputeRequest.reject(adminId, note) -> Order -> COMPLETED (chờ giải ngân)
 end
 DS -> DS : publishEvent(DisputeStatusChangedEvent)
 DS --> AD : 200 OK (DisputeResponse)
@@ -527,30 +531,33 @@ CC --> B : 204 No Content
 @enduml
 ```
 
-### SD-11: Thông báo bất đồng bộ qua Transactional Outbox, AWS SQS, Lambda và DynamoDB
+### SD-11: Thông báo PostgreSQL (In-App) + Transactional Outbox, SQS, Lambda và Brevo Email
 ```plantuml
 @startuml
-title SD-11: Thông báo bất đồng bộ qua Transactional Outbox, AWS SQS, Lambda và DynamoDB
+title SD-11: Thông báo PostgreSQL (In-App) + Transactional Outbox, SQS, Lambda và Brevo Email
 autonumber
 skinparam style strictuml
 skinparam sequenceMessageAlign center
 
-participant "Domain Service\n(Order/Payment/Wallet/Appraisal)" as DS
+participant "Domain Service" as DS
 participant "NotificationEventListener" as NEL
-participant "OutboxService" as OS
-database "PostgreSQL\n(notification_outbox)" as PG
+participant "NotificationService /\nOutboxService" as NS
+database "PostgreSQL\n(notifications + outbox)" as PG
 participant "OutboxPublisher\n(@Scheduled 5s)" as OP
 queue "Amazon SQS" as SQS
 participant "NotificationHandler\n(AWS Lambda)" as LMB
-database "Amazon DynamoDB\n(notifications)" as DDB
-participant "Amazon SES" as SES
+database "DynamoDB\n(Idempotency)" as DDB
+participant "Brevo API\n(Email)" as BRV
 actor "Người dùng" as U
 participant "NotificationController" as NC
 
-== 1. Ghi nhận sự kiện vào bảng Outbox trong cùng giao dịch nghiệp vụ ==
-DS -> NEL : publishEvent(DomainEvent)
-NEL -> OS : enqueue(NotificationEvent) [Propagation.MANDATORY]
-OS -> PG : INSERT notification_outbox (status=PENDING, payload JSON)
+== 1. Ghi In-App Notification và Outbox trong cùng giao dịch PostgreSQL ==
+DS -> NEL : publishEvent(DomainEvent) [BEFORE_COMMIT]
+NEL -> NS : save In-App vào notifications
+opt notifications.outbox.enabled == true
+    NEL -> NS : OutboxService.enqueue(NotificationEvent JSON)
+    NS -> PG : INSERT notifications & notification_outbox (status=PENDING)
+end
 
 == 2. Quét Outbox và đẩy lên hàng đợi SQS ==
 OP -> PG : claimBatch(batchSize=20, claimLease=2m, claimToken)
@@ -563,22 +570,21 @@ loop Từng bản ghi Outbox đã claim
     end
 end
 
-== 3. AWS Lambda tiêu thụ SQS, lưu DynamoDB và gửi Email ==
+== 3. AWS Lambda tiêu thụ SQS, kiểm tra Idempotency & gửi Brevo Email ==
 SQS -> LMB : handleRequest(SQSEvent)
-LMB -> DDB : PutItem PK=USER#{userId}, SK=NOTIFICATION#{createdAt}#{id}\n(Condition: attribute_not_exists, TTL=90 ngày)
-opt Sự kiện quan trọng (ORDER_COMPLETED, PAYMENT_SUCCESS, DISPUTE_*, WITHDRAWAL_*)
-    LMB -> DDB : claimEmailDelivery(PK=USER#{userId}, SK=EMAIL#{id}, lease=120s)
-    LMB -> SES : sendEmail(toEmail, subject, content)
-    LMB -> DDB : markEmailSent(deliveryStatus=SENT)
+opt event.emailDeliveryEnabled() == true
+    LMB -> DDB : claimDelivery(PK=USER#{userId}, SK=EMAIL#{id}, lease=120s)
+    LMB -> BRV : POST https://api.brevo.com/v3/smtp/email
+    LMB -> DDB : markDeliverySent / markDeliveryFailed
 end
 
-== 4. Người dùng truy vấn hộp thư và cập nhật trạng thái đọc ==
+== 4. Người dùng truy vấn hộp thư In-App từ PostgreSQL ==
 U -> NC : GET /api/v1/notifications?limit=20&token=...
-NC -> DDB : Query PK=USER#{userId}, begins_with(SK, NOTIFICATION#), ScanIndexForward=false
-DDB --> NC : Danh sách thông báo + nextToken (Base64 cursor)
+NC -> PG : Truy vấn notifications theo userId & cursor
+PG --> NC : Danh sách thông báo + nextToken
 NC --> U : 200 OK (NotificationPageResponse)
 U -> NC : PATCH /api/v1/notifications/{id}/read
-NC -> DDB : UpdateItem SET isRead=true, readAt=if_not_exists(readAt, now)
+NC -> PG : UPDATE notifications SET is_read=true
 NC --> U : 204 No Content
 @enduml
 ```

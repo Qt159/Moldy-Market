@@ -138,9 +138,21 @@ public class CheckoutGroupService {
             throw new AppException(ErrorCode.APPRAISER_CANNOT_BUY_APPRAISED_PRODUCT);
         }
 
+        Map<UUID, UUID> storeOwnerIds = new HashMap<>();
+        for (Product product : products) {
+            UUID storeId = product.getStoreId();
+            if (storeId != null && !storeOwnerIds.containsKey(storeId)) {
+                storeAccessGuard.findStoreOwnerId(storeId)
+                        .ifPresent(ownerId -> storeOwnerIds.put(storeId, ownerId));
+            }
+        }
+
         Map<OrderGroupKey, List<Product>> groupedProducts = products.stream()
                 .collect(Collectors.groupingBy(
-                        product -> new OrderGroupKey(product.getSellerId(),
+                        product -> new OrderGroupKey(
+                                product.getStoreId() != null
+                                        ? storeOwnerIds.getOrDefault(product.getStoreId(), product.getSellerId())
+                                        : product.getSellerId(),
                                 product.getStoreId())
                 ));
         //expired at

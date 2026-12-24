@@ -25,6 +25,7 @@ import com.moldy.moldymarket.product.repository.ProductRepository;
 import com.moldy.moldymarket.product.repository.ProductSpecifications;
 import com.moldy.moldymarket.security.PermissionConstants;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
+import com.moldy.moldymarket.store.entity.Store;
 import com.moldy.moldymarket.store.service.StoreAccessGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -102,8 +103,9 @@ public class ProductService {
 
         categoryService.validateProductCategory(request.categoryId());
 
+        Store store = null;
         if (request.storeId() != null) {
-            storeAccessGuard.requireStoreAccess(request.storeId(), userId, PermissionConstants.PRODUCT_CREATE);
+            store = storeAccessGuard.requireStoreAccess(request.storeId(), userId, PermissionConstants.PRODUCT_CREATE);
         }
         if (request.catalogVariantKey() != null) {
             catalogService.validateVariant(request.categoryId(), request.catalogVariantKey());
@@ -133,7 +135,8 @@ public class ProductService {
 
         enforceCreateLimits(userId, request.storeId());
 
-        Product product = new Product(userId, request.storeId(), request.categoryId(),
+        UUID productSellerId = store != null && store.getOwnerId() != null ? store.getOwnerId() : userId;
+        Product product = new Product(productSellerId, request.storeId(), request.categoryId(),
                 request.title(), request.description(), request.price(), request.condition(),
                 request.pricingStrategy(), request.imageFileIds() == null ? request.images() : null, request.attributes());
         product.changeCatalogVariant(request.catalogVariantKey());

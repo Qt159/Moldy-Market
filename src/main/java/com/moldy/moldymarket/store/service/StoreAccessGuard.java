@@ -81,6 +81,14 @@ public class StoreAccessGuard {
                 .map(staff -> staff.getStore().getId());
     }
 
+    /** Trả về chủ sở hữu gian hàng nếu tồn tại, dùng để quy chuẩn sellerId và ví nhận tiền về chủ shop. */
+    public Optional<UUID> findStoreOwnerId(UUID storeId) {
+        if (storeId == null) {
+            return Optional.empty();
+        }
+        return storeRepository.findById(storeId).map(Store::getOwnerId);
+    }
+
     /** True nếu user là Owner hoặc Staff của shop (không xét permission cụ thể). */
     public boolean isStoreMember(UUID storeId, UUID userId) {
         boolean isOwner = storeRepository.findById(storeId)

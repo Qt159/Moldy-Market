@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SePayWebhookProviderTest {
 
     private final SePayWebhookProvider provider =
-            new SePayWebhookProvider(new SePayWebhookVerifier(), new ObjectMapper());
+            new SePayWebhookProvider(new SePayWebhookVerifier(null, com.moldy.moldymarket.payment.observability.PaymentMetrics.noop()), new ObjectMapper());
 
     @Test
     void parsesValidIncomingWebhook() {

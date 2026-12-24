@@ -218,4 +218,62 @@ class DisputeServiceTest {
         assertThat(result).containsExactly(expectedSummary);
         verify(orderRepository).findAllByIdInWithItems(List.of(orderId));
     }
+
+    @Test
+    void paidShippingOrderCanOpenItemNotReceivedDisputeAndRestoreShippingOnRejectOrCancel() {
+        Order shippingOrder = Order.builder()
+                .buyerId(buyerId).sellerId(sellerId).orderCode("ORD-DSP02")
+                .status(OrderStatus.SHIPPING).totalAmount(BigDecimal.valueOf(250000)).build();
+        shippingOrder.setPaidAt(Instant.now().minus(2, ChronoUnit.DAYS));
+        shippingOrder.setConfirmedAt(Instant.now().minus(2, ChronoUnit.DAYS));
+        shippingOrder.setShippedAt(Instant.now().minus(1, ChronoUnit.DAYS));
+        ReflectionTestUtils.setField(shippingOrder, "id", orderId);
+
+        when(currentUser.findCurrentUser()).thenReturn(buyer);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(shippingOrder));
+        when(disputeRepository.findByOrderId(orderId)).thenReturn(Optional.empty());
+        when(disputeMapper.toDisputeResponse(any(DisputeRequest.class))).thenReturn(mock(DisputeResponse.class));
+
+        var request = new DisputeCreationRequest(orderId, DisputeReason.ITEM_NOT_RECEIVED, "Never arrived", List.of());
+        disputeService.createDispute(request);
+        assertThat(shippingOrder.getStatus()).isEqualTo(OrderStatus.DISPUTED);
+
+        var openDispute = DisputeRequest.builder()
+                .buyerId(buyerId).sellerId(sellerId).orderId(orderId)
+                .reason(DisputeReason.ITEM_NOT_RECEIVED).description("Never arrived").build();
+        ReflectionTestUtils.setField(openDispute, "id", disputeId);
+        when(disputeRepository.findByOrderId(orderId)).thenReturn(Optional.of(openDispute));
+
+        disputeService.cancelMyDispute(orderId);
+        assertThat(openDispute.getStatus()).isEqualTo(DisputeStatus.CANCELLED);
+        assertThat(shippingOrder.getStatus()).isEqualTo(OrderStatus.SHIPPING);
+
+        // Reopen and let admin reject -> still restores SHIPPING (not COMPLETED)
+        disputeService.createDispute(request);
+        assertThat(shippingOrder.getStatus()).isEqualTo(OrderStatus.DISPUTED);
+        when(currentUser.findCurrentUser()).thenReturn(admin);
+        when(disputeRepository.findOrderIdByDisputeId(disputeId)).thenReturn(Optional.of(orderId));
+        when(disputeRepository.findById(disputeId)).thenReturn(Optional.of(openDispute));
+
+        disputeService.giveDecisionForDispute(disputeId, new ReviewDisputeRequest(DisputeDecision.REJECT, "Carrier still in transit"));
+        assertThat(openDispute.getStatus()).isEqualTo(DisputeStatus.REJECTED);
+        assertThat(shippingOrder.getStatus()).isEqualTo(OrderStatus.SHIPPING);
+    }
+
+    @Test
+    void unpaidCodOrderInShippingOrDeliveredCannotOpenDispute() {
+        Order unpaidCodOrder = Order.builder()
+                .buyerId(buyerId).sellerId(sellerId).orderCode("ORD-DSP03")
+                .status(OrderStatus.SHIPPING).totalAmount(BigDecimal.valueOf(250000)).build();
+        ReflectionTestUtils.setField(unpaidCodOrder, "id", orderId);
+
+        when(currentUser.findCurrentUser()).thenReturn(buyer);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(unpaidCodOrder));
+
+        var request = new DisputeCreationRequest(orderId, DisputeReason.ITEM_NOT_RECEIVED, "COD not paid", List.of());
+        assertThatThrownBy(() -> disputeService.createDispute(request))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_ORDER_STATE);
+        verify(disputeRepository, never()).save(any());
+    }
 }

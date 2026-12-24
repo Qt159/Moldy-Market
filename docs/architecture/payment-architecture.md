@@ -1,29 +1,31 @@
-# Kiến trúc Payment Module 
+# Kiến trúc Payment Module
+
+> **Cập nhật theo mã nguồn `main`:** `2026-12-08` (`PaymentController`, `PaymentTransactionController`, `PaymentService`, `PaymentTransactionService`, `SePayWebhookVerifier`)
 
 ---
 
 ## 1. Tổng quan
-Module payment trong Moldy Market là module đảm nhiệm vai trò chính trong luồng thực
-hiện thanh toán của ứng dụng.
-Dưới đây các luồng hoạt động sẽ ứng dụng payment module:
-+ Người dùng (Users) khi chọn phương thức thanh toán là ***online banking***. 
-+ Hệ thống chuyển tiền:
-  + Giải ngân cho sellers nếu giao hàng thành công và không có bất kì khiếu nại gì trong 
-  thời gian quy định.
-  + Hoàn tiền cho buyers nếu như hệ thống xác thực khiếu nại của người mua là chính xác, ngược lại 
-  thì giải ngân cho sellers.
-+ Người dùng (all users) thực hiện rút tiền về tài khoản của họ.
 
-**Các module liên quan:**
+Module `payment` đảm nhiệm sinh giao dịch thanh toán theo phiên `CheckoutGroup`, tạo mã chuyển khoản VietQR cho **SePay**, và tiếp nhận / xác thực / đối soát webhook biến động số dư ngân hàng từ SePay cũng như hỗ trợ phương thức **COD**.
 
-| Module | Trách nhiệm |
-|---|---|
-| Order | Quản lý đơn hàng, số tiền phải thanh toán và vòng đời giao hàng.  |
-| Payment  | Quản lý giao dịch thanh toán, tích hợp provider, webhook và trạng thái thanh toán.  |
-| Wallet  | Quản lý số dư, sổ cái, và yêu cầu rút tiền.  |
-| Settlement  |Quản lý điều kiện và tiến trình giải ngân cho seller. |
-|Dispute | Quản lý khiếu nại và kết quả giải quyết tranh chấp. |
-|Notification | Gửi thông báo đến người dùng.|
-|Admin | Giám sát và xử lý các giao dịch cần can thiệp thủ công.|
+### Phân định ranh giới với các module khác
 
-***Chú ý: Payment không quản lý toàn bộ nghiệp vụ tài chính*** Payment quản lý các giao dịch; Wallet quản lý sổ cái; Settlement quản lý giải ngân; Dispute quản lý quyết định khiếu nại; Order quản lý vòng đời đơn hàng.
+| Module | Trách nhiệm thực tế trong code |
+| :--- | :--- |
+| **`payment`** | Lưu `Payment` (1-1 với `CheckoutGroup`), tạo QR (`payment_code` dạng `MMxxxxxxxx`), nhận webhook tại `PaymentTransactionController`, lưu nhật ký `PaymentTransaction` (`raw_payload`), phát `PaymentCompletedEvent`. |
+| **`order`** | `CheckoutGroupService` gọi `paymentService.createPayment(...)`; `PaymentCompletedEventListener` gọi `CheckoutPaymentService.confirmOnline(...)`; `OrderFundsService` ghi nhận tiền `HELD` và giải ngân/hoàn tiền. |
+| **`wallet`** | Sổ cái `Wallet`, `WalletTransaction`, lệnh rút tiền `Withdrawal`, và `EscrowHold`. |
+| **`dispute`** | Xử lý khiếu nại và kích hoạt `OrderFundsService.refundDisputedOrder(...)`. |
+
+---
+
+## 2. Cơ chế SePay Webhook & Idempotency
+
+- Endpoint công khai: `POST /api/v1/payment_transactions/webhook/{provider}` (trả JSON thô không bọc `ApiResponse`).
+- **Xác thực kép (`SePayWebhookVerifier`):**
+  1. `X-SePay-Signature` + `X-SePay-Timestamp` (`HMAC-SHA256` trên `ts + "." + rawBody`, cửa sổ lệch tối đa `±300s`).
+  2. `Authorization: Apikey <key>` (đối chiếu với `sePay.webhook.api-key`).
+- **Chống xử lý trùng & Đối soát (`PaymentTransactionService`):**
+  - Ràng buộc DB `uq_provider_ref(provider, external_id)` trên bảng `payment_transactions`.
+  - Lọc `TransferType.IN` và đúng số tài khoản nhận `sePay.bank.account`.
+  - Trích xuất mã `MM[A-Z0-9]{8}`, khóa `CheckoutGroup` → `Payment` theo đúng thứ tự lock tránh deadlock, kiểm tra khớp số tiền (`AMOUNT_MISMATCH`), trạng thái (`DUPLICATE`, `LATE`), và cập nhật đồng bộ đơn + giỏ hàng + `OrderFunds` qua `PaymentCompletedEvent`.

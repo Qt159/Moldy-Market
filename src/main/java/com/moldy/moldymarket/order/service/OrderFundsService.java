@@ -80,12 +80,10 @@ public class OrderFundsService {
         OrderFunds funds = fundsRepository.findByOrderIdForUpdate(orderId).orElse(null);
         if (funds == null || !funds.isHeld()) return;
 
-        User seller = userRepository.findById(order.getSellerId())
-                        .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
-        //if users have already linked their bank account
+        User seller = userRepository.findById(payoutRecipientId(order))
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
         Instant now = Instant.now();
-        boolean hasBankAccount = hasBankAccount(seller);
-        if(hasBankAccount){
+        if (hasBankAccount(seller)) {
             funds.requestBankTransfer(
                     seller.getBankName(),
                     seller.getBankAccountNumber(),
@@ -101,12 +99,9 @@ public class OrderFundsService {
             );
             return;
         }
-
-
-
         funds.capture(now);
         walletService.creditSellerPayout(
-                order.getSellerId(), orderId, order.getOrderCode(), funds.getSellerPayoutAmount());
+                seller.getId(), orderId, order.getOrderCode(), funds.getSellerPayoutAmount());
 
         fundsRepository.save(funds);
         log.info(
@@ -169,10 +164,11 @@ public class OrderFundsService {
         );
 
         // 7. Notify the seller through the existing notification pipeline.
+        UUID recipientId = payoutRecipientId(order);
         eventPublisher.publishEvent(
                 new SellerSettlementCompletedEvent(
                         order.getId(),
-                        order.getSellerId(),
+                        recipientId,
                         order.getOrderCode(),
                         funds.getSellerPayoutAmount()
                 )
@@ -182,7 +178,7 @@ public class OrderFundsService {
         log.info(
                 "Seller bank settlement completed. orderId={}, sellerId={}, adminId={}, evidenceCount={}",
                 orderId,
-                order.getSellerId(),
+                recipientId,
                 adminId,
                 evidenceFileIds.size()
         );
@@ -341,7 +337,7 @@ public class OrderFundsService {
                             return AdminSettlementResponse.from(
                                     funds,
                                     order.getOrderCode(),
-                                    order.getSellerId(),
+                                    payoutRecipientId(order),
                                     order.getReturnDeadline()
                             );
                         })
@@ -363,7 +359,7 @@ public class OrderFundsService {
         AdminSettlementResponse settlement = AdminSettlementResponse.from(
                 funds,
                 order.getOrderCode(),
-                order.getSellerId(),
+                payoutRecipientId(order),
                 order.getReturnDeadline()
         );
 
@@ -434,6 +430,13 @@ public class OrderFundsService {
             );
         }
     }
+    private UUID payoutRecipientId(Order order) {
+        if (order.getStoreId() == null) return order.getSellerId();
+        return storeRepository.findById(order.getStoreId())
+                .map(Store::getOwnerId)
+                .orElse(order.getSellerId());
+    }
+
     private boolean hasBankAccount(User seller){
         return seller.getBankName() != null
                 && !seller.getBankName().isBlank()

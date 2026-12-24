@@ -1,5 +1,6 @@
 package com.moldy.moldymarket.order.service;
 
+import com.moldy.moldymarket.appraisal.assignment.repository.AppraisalAssignmentRepository;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
@@ -54,6 +55,7 @@ import static org.mockito.Mockito.*;
  */
 @ExtendWith(MockitoExtension.class)
 class CheckoutMultiVoucherDiscountTest {
+    @Mock AppraisalAssignmentRepository appraisalAssignmentRepository;
 
     @Mock
     private CheckoutGroupRepository checkoutGroupRepository;

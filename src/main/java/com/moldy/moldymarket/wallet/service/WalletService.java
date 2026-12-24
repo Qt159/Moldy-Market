@@ -3,6 +3,8 @@ package com.moldy.moldymarket.wallet.service;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
+import com.moldy.moldymarket.order.entity.OrderFunds;
+import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.wallet.dto.response.WalletResponse;
 import com.moldy.moldymarket.wallet.dto.response.WalletTransactionResponse;
 import com.moldy.moldymarket.wallet.entity.TransferEvidence;
@@ -32,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class WalletService {
     WalletRepository walletRepository;
     WalletTransactionRepository walletTransactionRepository;
+    OrderFundsRepository orderFundsRepository;
     WalletMapper walletMapper;
     TransferEvidenceService transferEvidenceService;
     CurrentUser currentUser;
@@ -63,7 +66,7 @@ public class WalletService {
     @Transactional
     public WalletResponse getMyWallet() {
         UUID userId = currentUser.findCurrentUser().getId();
-        return walletMapper.toWalletResponse(getOrCreateWallet(userId));
+        return toWalletResponse(getOrCreateWallet(userId));
     }
 
     @Transactional
@@ -76,7 +79,23 @@ public class WalletService {
                 ? getOrCreateWallet(userId)
                 : walletRepository.findByUserId(userId)
                     .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_EXISTED));
-        return walletMapper.toWalletResponse(wallet);
+        return toWalletResponse(wallet);
+    }
+
+    private WalletResponse toWalletResponse(Wallet wallet) {
+        WalletResponse mapped = walletMapper.toWalletResponse(wallet);
+        if (mapped == null) {
+            return null;
+        }
+        BigDecimal heldBalance = orderFundsRepository.sumSellerAmountByState(
+                wallet.getUserId(), OrderFunds.State.HELD);
+        return new WalletResponse(
+                mapped.userId(),
+                mapped.availableBalance(),
+                heldBalance != null ? heldBalance : BigDecimal.ZERO,
+                mapped.pendingWithdrawBalance(),
+                mapped.status()
+        );
     }
 
     @Transactional

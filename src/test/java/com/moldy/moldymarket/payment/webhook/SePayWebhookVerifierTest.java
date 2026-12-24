@@ -1,6 +1,5 @@
 package com.moldy.moldymarket.payment.webhook;
 
-import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.payment.webhook.sepay.SePayWebhookVerifier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,12 +13,13 @@ import java.util.HexFormat;
 import static org.assertj.core.api.Assertions.*;
 
 class SePayWebhookVerifierTest {
-    SePayWebhookVerifier verifier = new SePayWebhookVerifier();
+    SePayWebhookVerifier verifier = new SePayWebhookVerifier(null, com.moldy.moldymarket.payment.observability.PaymentMetrics.noop());
     static final String SECRET = "checkout-test-secret", BODY = "{\"id\":1}";
 
     @BeforeEach
     void setup() {
         ReflectionTestUtils.setField(verifier, "hmacSecret", SECRET);
+        ReflectionTestUtils.setField(verifier, "timestampToleranceSeconds", 300L);
     }
 
     @Test
@@ -81,7 +81,8 @@ class SePayWebhookVerifierTest {
     }
 
     private void assertUnauthorized(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
-        assertThatThrownBy(call).hasFieldOrPropertyWithValue("errorCode", ErrorCode.WEBHOOK_UNAUTHORIZED);
+        assertThatThrownBy(call).isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                ex -> assertThat(ex.getStatusCode().value()).isEqualTo(401));
     }
 
     private HttpHeaders headers(String timestamp, String body) throws Exception {

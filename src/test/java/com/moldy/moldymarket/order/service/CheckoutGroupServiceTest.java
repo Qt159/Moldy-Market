@@ -99,9 +99,6 @@ class CheckoutGroupServiceTest {
     @Mock
     private com.moldy.moldymarket.appraisal.assignment.repository.AppraisalAssignmentRepository appraisalAssignmentRepository;
 
-    @Mock
-    private com.moldy.moldymarket.order.repository.CheckoutVoucherRepository checkoutVoucherRepository;
-
     @InjectMocks
     private CheckoutGroupService checkoutGroupService;
 
@@ -498,6 +495,44 @@ class CheckoutGroupServiceTest {
                 .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.OFFER_VOUCHER_NOT_ALLOWED);
         verify(voucherService, never()).consumeVoucher(any(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("should assign store owner as order sellerId when store product has legacy staff sellerId")
+    void should_assignStoreOwnerAsOrderSeller_when_storeProductHasStaffSellerId() {
+        UUID checkoutId = UUID.randomUUID();
+        UUID storeId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        UUID staffId = UUID.randomUUID();
+
+        Product staffPostedStoreProduct = new Product(
+                staffId, storeId, UUID.randomUUID(), "Store Phone", "desc",
+                BigDecimal.valueOf(3000000), ProductCondition.USED,
+                PricingStrategy.SELLER_SET, List.of(), Map.of()
+        );
+        ReflectionTestUtils.setField(staffPostedStoreProduct, "id", productId);
+
+        when(currentUser.findCurrentUser()).thenReturn(buyer);
+        when(productRepository.findByIdForUpdate(productId)).thenReturn(Optional.of(staffPostedStoreProduct));
+        when(storeAccessGuard.isStoreMember(storeId, buyerId)).thenReturn(false);
+        when(storeAccessGuard.findStoreOwnerId(storeId)).thenReturn(Optional.of(ownerId));
+        when(checkoutGroupRepository.save(any())).thenAnswer(invocation -> {
+            CheckoutGroup checkout = invocation.getArgument(0);
+            ReflectionTestUtils.setField(checkout, "id", checkoutId);
+            return checkout;
+        });
+        when(paymentService.createPayment(checkoutId, PaymentMethod.COD)).thenReturn(mock(PaymentResponse.class));
+
+        checkoutGroupService.createCheckoutGroup(checkoutRequest(1));
+
+        var orderListCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(orderRepository).saveAll(orderListCaptor.capture());
+        List<?> savedOrders = orderListCaptor.getValue();
+        assertThat(savedOrders).hasSize(1);
+        com.moldy.moldymarket.order.entity.Order savedOrder =
+                (com.moldy.moldymarket.order.entity.Order) savedOrders.get(0);
+        assertThat(savedOrder.getSellerId()).isEqualTo(ownerId);
+        assertThat(savedOrder.getStoreId()).isEqualTo(storeId);
     }
 
     private CheckoutGroupRequest checkoutRequest(int quantity) {

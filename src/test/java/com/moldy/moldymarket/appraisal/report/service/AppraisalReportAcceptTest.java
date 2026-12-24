@@ -99,10 +99,9 @@ class AppraisalReportAcceptTest {
         lenient().when(request.getListingId()).thenReturn(listingId);
         lenient().when(request.getSellerId()).thenReturn(sellerId);
 
-        // Build report with accessible constructor (DRAFT), then set status to SUBMITTED via reflection
-        report = new AppraisalReport(assignmentId, appraiserId, 1);
+        report = new AppraisalReport(assignmentId, appraiserId, 1,
+                "Inspection description", "Condition assessment", BigDecimal.TEN, List.of(), List.of());
         ReflectionTestUtils.setField(report, "id", reportId);
-        ReflectionTestUtils.setField(report, "status", AppraisalReportStatus.SUBMITTED);
 
         // Real Appraiser — it has a public single-arg constructor
         appraiser = new Appraiser(appraiserId);

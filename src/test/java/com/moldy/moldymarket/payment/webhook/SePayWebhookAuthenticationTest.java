@@ -160,8 +160,7 @@ class SePayWebhookAuthenticationTest {
         headers.set("Authorization", "Apikey wrong-key");
 
         assertThatThrownBy(() -> verifier.verify("{\"test\":\"data\"}", headers))
-                .isInstanceOf(com.moldy.moldymarket.common.exception.AppException.class)
-                .hasFieldOrPropertyWithValue("errorCode", com.moldy.moldymarket.common.exception.ErrorCode.WEBHOOK_UNAUTHORIZED);
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(401));
 
         verify(metrics).recordWebhookAuthFailed();
     }

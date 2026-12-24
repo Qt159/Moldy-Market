@@ -182,7 +182,7 @@ Mở `MANUAL-QA-CHECKLIST.html` bằng Chrome hoặc Edge để tìm ca, ghi k�
   **Kết quả mong đợi**
 
   - danh sách shop và chợ công khai phản ánh đúng dữ liệu và trạng thái.
-  - Nếu luồng cho chọn định giá tự động, thử với mẫu đã có giá tham chiếu và rà giá gợi ý trước khi lưu.
+  - Thử chọn biến thể chuẩn hóa (`catalogVariantKey`) để kiểm tra gợi ý trung vị giá thị trường Chợ Tốt trước khi lưu giá niêm yết (`SELLER_SET`); phần định giá tự động đã hủy bỏ khỏi phạm vi sản phẩm.
 
 - [ ] **C03 — Quyền nhân viên**
 

@@ -38,7 +38,7 @@ class PaymentTransactionControllerTest {
 
     @BeforeEach
     void setup() {
-        SePayWebhookVerifier verifier = new SePayWebhookVerifier();
+        SePayWebhookVerifier verifier = new SePayWebhookVerifier(null, com.moldy.moldymarket.payment.observability.PaymentMetrics.noop());
         ReflectionTestUtils.setField(verifier, "apiKey", "test-api-key");
         SePayWebhookProvider provider = new SePayWebhookProvider(verifier, new ObjectMapper());
         PaymentTransactionController controller =
