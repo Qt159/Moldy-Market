@@ -182,6 +182,7 @@ public enum ErrorCode {
     CHECKOUT_GROUP_NOT_EXISTED("ORDER_010", "Checkout group is not existed", HttpStatus.NOT_FOUND),
     NOT_ALLOWED_ACCESS_CHECKOUT_GROUP("ORDER_011", "You aren't allowed to access this checkout group", HttpStatus.FORBIDDEN),
     CHECKOUT_OWN_PRODUCT("ORDER_012", "You cannot purchase your own products or products from a store you own or work for", HttpStatus.FORBIDDEN),
+    APPRAISER_CANNOT_BUY_APPRAISED_PRODUCT("ORDER_014", "Appraisers cannot purchase products they have appraised", HttpStatus.FORBIDDEN),
 
     // ==================== OFFER ====================
     OFFER_NOT_ALLOWED("OFF_001", "There must not be allowed offer", HttpStatus.BAD_REQUEST),

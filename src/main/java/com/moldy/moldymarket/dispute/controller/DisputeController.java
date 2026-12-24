@@ -52,6 +52,13 @@ public class DisputeController {
         return ResponseEntity.ok(ApiResponse.success(disputeService.getAllMyDispute()));
     }
 
+    @GetMapping("/seller/me")
+    @PreAuthorize("hasAuthority('" + PermissionConstants.DISPUTE_RESPOND + "')")
+    @Operation(summary = "Get disputes for seller", description = "Returns all disputes related to orders where the authenticated user is the seller. Each dispute is scoped to this seller's orders only.")
+    ResponseEntity<ApiResponse<List<DisputeSummaryResponse>>> getAllMyDisputeAsSeller(){
+        return ResponseEntity.ok(ApiResponse.success(disputeService.getAllMyDisputeAsSeller()));
+    }
+
     @PostMapping("/{orderId}/cancel")
     @PreAuthorize("hasAuthority('" + PermissionConstants.DISPUTE_CREATE + "')")
     ResponseEntity<ApiResponse<DisputeResponse>> cancel(@PathVariable UUID orderId) {

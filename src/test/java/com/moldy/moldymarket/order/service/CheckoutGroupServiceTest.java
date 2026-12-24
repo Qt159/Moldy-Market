@@ -96,6 +96,12 @@ class CheckoutGroupServiceTest {
     @Mock
     private VoucherService voucherService;
 
+    @Mock
+    private com.moldy.moldymarket.appraisal.assignment.repository.AppraisalAssignmentRepository appraisalAssignmentRepository;
+
+    @Mock
+    private com.moldy.moldymarket.order.repository.CheckoutVoucherRepository checkoutVoucherRepository;
+
     @InjectMocks
     private CheckoutGroupService checkoutGroupService;
 

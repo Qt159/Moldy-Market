@@ -1,7 +1,5 @@
 package com.moldy.moldymarket.appraisal.invitation.entity;
 
-import com.moldy.moldymarket.appraisal.invitation.dto.request.CreateInvitationDto;
-import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -17,26 +15,24 @@ class AppraisalInvitationFeeTest {
                 Instant.now().plusSeconds(3600));
     }
 
-    @Test void pendingInvitationKeepsTheOfferedFee() {
+    @Test void proposeFee_updatesFeeOnPending() {
         var inv = pending();
-        assertThat(inv.getProposedFee()).isEqualByComparingTo("100000");
+        inv.proposeFee(new BigDecimal("200000"));
+        assertThat(inv.getProposedFee()).isEqualByComparingTo("200000");
         assertThat(inv.getStatus()).isEqualTo(com.moldy.moldymarket.appraisal.invitation.enums.AppraisalInvitationStatus.PENDING);
     }
 
-    @Test void createInvitationRejectsZeroFee() {
-        var dto = new CreateInvitationDto(UUID.randomUUID(), BigDecimal.ZERO,
-                "Please review my item", Instant.now().plusSeconds(3600));
-        try (var factory = Validation.buildDefaultValidatorFactory()) {
-            assertThat(factory.getValidator().validate(dto))
-                    .extracting(v -> v.getPropertyPath().toString()).containsExactly("proposedFee");
-        }
+    @Test void proposeFee_zeroFee_throws() {
+        var inv = pending();
+        assertThatThrownBy(() -> inv.proposeFee(BigDecimal.ZERO))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
-    @Test void acceptedInvitationKeepsTheAgreedFeeAndCannotBeCancelled() {
+    @Test void proposeFee_onAccepted_throws() {
         var inv = pending();
         inv.accept();
-        assertThatThrownBy(inv::cancel).isInstanceOf(IllegalStateException.class);
-        assertThat(inv.getProposedFee()).isEqualByComparingTo("100000");
+        assertThatThrownBy(() -> inv.proposeFee(new BigDecimal("150000")))
+            .isInstanceOf(IllegalStateException.class);
     }
 
     @Test void accept_transitions_thenCannotModify() {

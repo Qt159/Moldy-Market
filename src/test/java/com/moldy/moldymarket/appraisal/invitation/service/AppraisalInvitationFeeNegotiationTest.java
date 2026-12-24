@@ -1,8 +1,8 @@
 package com.moldy.moldymarket.appraisal.invitation.service;
 
 import com.moldy.moldymarket.appraisal.assignment.service.AppraisalAssignmentService;
-import jakarta.persistence.EntityNotFoundException;
-import org.springframework.security.access.AccessDeniedException;
+import com.moldy.moldymarket.appraisal.invitation.dto.request.ProposeFeeDto;
+import com.moldy.moldymarket.appraisal.invitation.dto.response.AppraisalInvitationResponse;
 import com.moldy.moldymarket.appraisal.invitation.entity.AppraisalInvitation;
 import com.moldy.moldymarket.appraisal.invitation.enums.AppraisalInvitationStatus;
 import com.moldy.moldymarket.appraisal.invitation.mapper.AppraisalInvitationMapper;
@@ -28,6 +28,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -76,69 +77,116 @@ class AppraisalInvitationFeeNegotiationTest {
         lenient().when(requestRepository.findById(requestId)).thenReturn(Optional.of(openRequest));
     }
 
+    // -------------------------------------------------------------------------
+    // Test 1: appraiser proposes a new fee on a PENDING invitation
+    // -------------------------------------------------------------------------
     @Test
-    void appraiserAcceptsAtTheInvitedFee() {
+    void proposeFee_updatesProposedFeeOnPendingInvitation() {
+        BigDecimal newFee = new BigDecimal("120000");
+        ProposeFeeDto dto = new ProposeFeeDto(newFee);
+
+        when(invitationRepository.findByIdAndAppraiserId(invitationId, appraiserId))
+                .thenReturn(Optional.of(pendingInvitation));
+        when(invitationMapper.toResponse(pendingInvitation))
+                .thenReturn(minimalResponse(invitationId));
+
+        AppraisalInvitationResponse result = invitationService.proposeFee(invitationId, appraiserId, dto);
+
+        assertThat(pendingInvitation.getProposedFee()).isEqualByComparingTo(newFee);
+        assertThat(result).isNotNull();
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 2: proposeFee on a non-pending invitation is rejected
+    // -------------------------------------------------------------------------
+    @Test
+    void proposeFee_rejectsNonPendingInvitation() {
+        // Reject the invitation first so it is no longer PENDING
+        pendingInvitation.reject();
+
         when(invitationRepository.findByIdAndAppraiserId(invitationId, appraiserId))
                 .thenReturn(Optional.of(pendingInvitation));
 
-        invitationService.accept(invitationId, appraiserId);
+        ProposeFeeDto dto = new ProposeFeeDto(new BigDecimal("120000"));
 
-        verify(assignmentService).createFromInvitation(pendingInvitation, appraiserId);
-        assertThat(pendingInvitation.getStatus()).isEqualTo(AppraisalInvitationStatus.ACCEPTED);
-        assertThat(pendingInvitation.getProposedFee()).isEqualByComparingTo("100000");
-        verify(events).publishEvent(any(Object.class));
+        // The service wraps the IllegalStateException from entity into AppException(DATA_CONFLICT)
+        assertThatThrownBy(() -> invitationService.proposeFee(invitationId, appraiserId, dto))
+                .isInstanceOfAny(AppException.class, IllegalStateException.class);
     }
 
+    // -------------------------------------------------------------------------
+    // Test 3: seller acceptFee → assignment created, invitation accepted
+    // -------------------------------------------------------------------------
     @Test
-    void nonPendingInvitationCannotCreateAnotherAssignment() {
-        pendingInvitation.accept();
-        when(invitationRepository.findByIdAndAppraiserId(invitationId, appraiserId))
+    void acceptFee_createAssignmentAndAcceptsInvitation() {
+        when(invitationRepository.findByIdForUpdate(invitationId))
                 .thenReturn(Optional.of(pendingInvitation));
-
-        assertThatThrownBy(() -> invitationService.accept(invitationId, appraiserId))
-                .isInstanceOfSatisfying(AppException.class,
-                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.DATA_CONFLICT));
-        verifyNoInteractions(assignmentService, events);
-    }
-
-    @Test
-    void anotherAppraiserCannotAcceptTheFee() {
-        UUID other = UUID.randomUUID();
-        when(invitationRepository.findByIdAndAppraiserId(invitationId, other)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> invitationService.accept(invitationId, other))
-                .isInstanceOf(EntityNotFoundException.class);
-        assertThat(pendingInvitation.isPending()).isTrue();
-        verifyNoInteractions(assignmentService, events);
-    }
-
-    @Test
-    void appraiserCanDeclineWithoutCreatingAnAssignment() {
-        when(invitationRepository.findByIdAndAppraiserId(invitationId, appraiserId))
-                .thenReturn(Optional.of(pendingInvitation));
-        invitationService.reject(invitationId, appraiserId);
-        assertThat(pendingInvitation.getStatus()).isEqualTo(AppraisalInvitationStatus.REJECTED);
-        verifyNoInteractions(assignmentService);
-        verify(events).publishEvent(any(Object.class));
-    }
-
-    @Test
-    void sellerCanWithdrawTheOffer() {
-        when(invitationRepository.findById(invitationId)).thenReturn(Optional.of(pendingInvitation));
         when(requestService.isSellerSide(openRequest, sellerId)).thenReturn(true);
-        invitationService.cancel(invitationId, sellerId);
-        assertThat(pendingInvitation.getStatus()).isEqualTo(AppraisalInvitationStatus.CANCELLED);
-        verifyNoInteractions(assignmentService);
-        verify(events).publishEvent(any(Object.class));
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(openRequest));
+
+        invitationService.acceptFee(invitationId, sellerId);
+
+        verify(assignmentService, times(1)).createFromInvitation(pendingInvitation, appraiserId);
+        assertThat(pendingInvitation.getStatus()).isEqualTo(AppraisalInvitationStatus.ACCEPTED);
     }
 
+    // -------------------------------------------------------------------------
+    // Test 4: acceptFee by unauthorized seller → FORBIDDEN
+    // -------------------------------------------------------------------------
     @Test
-    void anotherSellerCannotWithdrawTheOffer() {
-        UUID other = UUID.randomUUID();
-        when(invitationRepository.findById(invitationId)).thenReturn(Optional.of(pendingInvitation));
-        when(requestService.isSellerSide(openRequest, other)).thenReturn(false);
-        assertThatThrownBy(() -> invitationService.cancel(invitationId, other))
-                .isInstanceOf(AccessDeniedException.class);
-        assertThat(pendingInvitation.isPending()).isTrue();
-        verifyNoInteractions(assignmentService, events);
+    void acceptFee_rejectsUnauthorizedSeller() {
+        UUID otherUser = UUID.randomUUID();
+
+        when(invitationRepository.findByIdForUpdate(invitationId))
+                .thenReturn(Optional.of(pendingInvitation));
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(openRequest));
+        when(requestService.isSellerSide(openRequest, otherUser)).thenReturn(false);
+
+        assertThatThrownBy(() -> invitationService.acceptFee(invitationId, otherUser))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.FORBIDDEN));
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 5: seller rejectFee → invitation status = REJECTED
+    // -------------------------------------------------------------------------
+    @Test
+    void rejectFee_closesInvitationAsSeller() {
+        when(invitationRepository.findByIdForUpdate(invitationId))
+                .thenReturn(Optional.of(pendingInvitation));
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(openRequest));
+        when(requestService.isSellerSide(openRequest, sellerId)).thenReturn(true);
+
+        invitationService.rejectFee(invitationId, sellerId);
+
+        assertThat(pendingInvitation.getStatus()).isEqualTo(AppraisalInvitationStatus.REJECTED);
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 6: rejectFee by unauthorized seller → FORBIDDEN
+    // -------------------------------------------------------------------------
+    @Test
+    void rejectFee_rejectsUnauthorizedSeller() {
+        UUID otherUser = UUID.randomUUID();
+
+        when(invitationRepository.findByIdForUpdate(invitationId))
+                .thenReturn(Optional.of(pendingInvitation));
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(openRequest));
+        when(requestService.isSellerSide(openRequest, otherUser)).thenReturn(false);
+
+        assertThatThrownBy(() -> invitationService.rejectFee(invitationId, otherUser))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.FORBIDDEN));
+    }
+
+    // -------------------------------------------------------------------------
+    // Helper
+    // -------------------------------------------------------------------------
+    private static AppraisalInvitationResponse minimalResponse(UUID id) {
+        return new AppraisalInvitationResponse(id, null, null,
+                new BigDecimal("120000"), null, null,
+                AppraisalInvitationStatus.PENDING, null, null, null);
     }
 }

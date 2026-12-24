@@ -26,10 +26,10 @@ class CreateAppraisalReviewDtoTest {
     }
 
     // -------------------------------------------------------------------------
-    // Test 1: short field aliases deserialise correctly
+    // Test 1: canonical field names deserialise correctly
     // -------------------------------------------------------------------------
     @Test
-    void deserialize_shortFieldAliases_accuracy_professionalism_etc() throws Exception {
+    void deserialize_newFieldNames_accuracy_professionalism_etc() throws Exception {
         String json = """
                 {
                   "rating": 5,
@@ -45,19 +45,19 @@ class CreateAppraisalReviewDtoTest {
         CreateAppraisalReviewDto dto = objectMapper.readValue(json, CreateAppraisalReviewDto.class);
 
         assertThat(dto.rating()).isEqualTo(5);
-        assertThat(dto.accuracyScore()).isEqualTo(4);
-        assertThat(dto.professionalismScore()).isEqualTo(3);
-        assertThat(dto.communicationScore()).isEqualTo(5);
-        assertThat(dto.timelinessScore()).isEqualTo(4);
+        assertThat(dto.accuracy()).isEqualTo(4);
+        assertThat(dto.professionalism()).isEqualTo(3);
+        assertThat(dto.communication()).isEqualTo(5);
+        assertThat(dto.timeliness()).isEqualTo(4);
         assertThat(dto.comment()).isEqualTo("Great");
         assertThat(dto.recommend()).isTrue();
     }
 
     // -------------------------------------------------------------------------
-    // Test 2: canonical *Score fields also map to the same fields
+    // Test 2: legacy *Score aliases also map to the same fields
     // -------------------------------------------------------------------------
     @Test
-    void deserialize_canonicalScoreFields() throws Exception {
+    void deserialize_legacyFieldNames_accuracyScore_etc_viaJsonAlias() throws Exception {
         String json = """
                 {
                   "rating": 5,
@@ -72,10 +72,10 @@ class CreateAppraisalReviewDtoTest {
 
         CreateAppraisalReviewDto dto = objectMapper.readValue(json, CreateAppraisalReviewDto.class);
 
-        assertThat(dto.accuracyScore()).isEqualTo(4);
-        assertThat(dto.professionalismScore()).isEqualTo(3);
-        assertThat(dto.communicationScore()).isEqualTo(5);
-        assertThat(dto.timelinessScore()).isEqualTo(4);
+        assertThat(dto.accuracy()).isEqualTo(4);
+        assertThat(dto.professionalism()).isEqualTo(3);
+        assertThat(dto.communication()).isEqualTo(5);
+        assertThat(dto.timeliness()).isEqualTo(4);
     }
 
     // -------------------------------------------------------------------------
@@ -102,6 +102,6 @@ class CreateAppraisalReviewDtoTest {
         Set<ConstraintViolation<CreateAppraisalReviewDto>> violations = validator.validate(dto);
 
         assertThat(violations).isNotEmpty();
-        assertThat(violations).anyMatch(v -> v.getPropertyPath().toString().equals("accuracyScore"));
+        assertThat(violations).anyMatch(v -> v.getPropertyPath().toString().equals("accuracy"));
     }
 }
