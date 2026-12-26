@@ -5,6 +5,8 @@ import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.repository.UserRepository;
+import com.moldy.moldymarket.wallet.enums.WithdrawalStatus;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -36,6 +38,12 @@ public class AdminAuditService {
         record(currentUser.findCurrentUser().getId(), action, targetId, before, after);
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordWithdrawalAccountView(long withdrawalId, WithdrawalStatus status) {
+        // The audit table uses UUID targets. Preserve the numeric ID in the low 64 bits.
+        record(AdminAuditEntry.Action.WITHDRAWAL_ACCOUNT_VIEW, new UUID(0L, withdrawalId), status, status);
+    }
+
     @Transactional(readOnly = true)
     public PagedResponse<Entry> list(AdminAuditEntry.Action action, Pageable pageable) {
         var ordered = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
@@ -52,7 +60,12 @@ public class AdminAuditService {
     }
 
     public record Entry(UUID id, UUID actorId, String actorName, AdminAuditEntry.Action action,
-                        UUID targetId, String beforeStatus, String afterStatus, Instant createdAt) {}
+                        UUID targetId, String beforeStatus, String afterStatus, Instant createdAt) {
+        @JsonProperty("withdrawalId")
+        public Long withdrawalId() {
+            return action == AdminAuditEntry.Action.WITHDRAWAL_ACCOUNT_VIEW ? targetId.getLeastSignificantBits() : null;
+        }
+    }
 }
 
 @RestController

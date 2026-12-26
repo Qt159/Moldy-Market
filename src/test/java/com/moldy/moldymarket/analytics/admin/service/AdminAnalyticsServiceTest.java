@@ -66,7 +66,8 @@ class AdminAnalyticsServiceTest {
                 new PaymentMethodRow(group1, PaymentMethod.ONLINE_BANKING, day1.minusSeconds(60)),
                 new PaymentMethodRow(group2, PaymentMethod.COD, day3)
         ));
-        when(analyticsRepository.sumCapturedOrderFundsFeesInRange(eq(OrderFunds.State.CAPTURED), any(), any()))
+        when(analyticsRepository.sumSettledOrderFundsFeesInRange(
+                eq(List.of(OrderFunds.State.CAPTURED, OrderFunds.State.BANK_TRANSFER_COMPLETED)), any(), any()))
                 .thenReturn(new BigDecimal("100000"));
         when(analyticsRepository.countUsersByStatus(UserStatus.ACTIVE)).thenReturn(42L);
         when(analyticsRepository.countUsersCreatedInRange(any(), any())).thenReturn(5L);
@@ -77,6 +78,8 @@ class AdminAnalyticsServiceTest {
                 new OrderFundsAggregateRow(OrderFunds.State.HELD, OrderStatus.DELIVERED, 1L, new BigDecimal("1500000"), new BigDecimal("1500000")),
                 new OrderFundsAggregateRow(OrderFunds.State.HELD, OrderStatus.DISPUTED, 1L, new BigDecimal("750000"), new BigDecimal("750000")),
                 new OrderFundsAggregateRow(OrderFunds.State.CAPTURED, OrderStatus.COMPLETED, 4L, new BigDecimal("8000000"), new BigDecimal("7600000")),
+                new OrderFundsAggregateRow(OrderFunds.State.PENDING_BANK_TRANSFER, OrderStatus.COMPLETED, 2L, new BigDecimal("305000"), new BigDecimal("300000")),
+                new OrderFundsAggregateRow(OrderFunds.State.BANK_TRANSFER_COMPLETED, OrderStatus.COMPLETED, 1L, new BigDecimal("210000"), new BigDecimal("200000")),
                 new OrderFundsAggregateRow(OrderFunds.State.REFUNDED, OrderStatus.REFUNDED, 1L, new BigDecimal("500000"), new BigDecimal("500000"))
         ));
         when(analyticsRepository.aggregateWithdrawalsByStatus()).thenReturn(List.of(
@@ -113,7 +116,11 @@ class AdminAnalyticsServiceTest {
         assertThat(response.finance().escrowHeldCount()).isEqualTo(2);
         assertThat(response.finance().escrowDisputedAmount()).isEqualByComparingTo("750000");
         assertThat(response.finance().escrowDisputedCount()).isEqualTo(1);
-        assertThat(response.finance().escrowCapturedAmount()).isEqualByComparingTo("7600000");
+        assertThat(response.finance().escrowCapturedAmount()).isEqualByComparingTo("7800000");
+        assertThat(response.finance().walletPayoutAmount()).isEqualByComparingTo("7600000");
+        assertThat(response.finance().completedBankTransferAmount()).isEqualByComparingTo("200000");
+        assertThat(response.finance().pendingBankTransferAmount()).isEqualByComparingTo("300000");
+        assertThat(response.finance().pendingBankTransferCount()).isEqualTo(2);
         assertThat(response.finance().escrowReleasedAmount()).isEqualByComparingTo("500000");
         assertThat(response.finance().pendingWithdrawalAmount()).isEqualByComparingTo("2000000");
         assertThat(response.finance().pendingWithdrawalCount()).isEqualTo(3);

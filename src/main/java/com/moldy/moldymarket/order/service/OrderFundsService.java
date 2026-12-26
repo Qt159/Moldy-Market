@@ -80,6 +80,12 @@ public class OrderFundsService {
         OrderFunds funds = fundsRepository.findByOrderIdForUpdate(orderId).orElse(null);
         if (funds == null || !funds.isHeld()) return;
 
+        if (funds.getSellerPayoutAmount().signum() == 0) {
+            funds.capture(Instant.now());
+            fundsRepository.save(funds);
+            return;
+        }
+
         User seller = userRepository.findById(payoutRecipientId(order))
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
         Instant now = Instant.now();
@@ -138,6 +144,7 @@ public class OrderFundsService {
         if (!funds.isPendingBankTransfer()) {
             throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
         }
+        UUID recipientId = payoutRecipientId(order);
 
         // 4. Validate and link every evidence file.
         fileStorageService.validateAndLinkFiles(
@@ -164,7 +171,6 @@ public class OrderFundsService {
         );
 
         // 7. Notify the seller through the existing notification pipeline.
-        UUID recipientId = payoutRecipientId(order);
         eventPublisher.publishEvent(
                 new SellerSettlementCompletedEvent(
                         order.getId(),
@@ -320,7 +326,7 @@ public class OrderFundsService {
     public PagedResponse<AdminSettlementResponse> getPendingBankSettlements(
             Pageable pageable
     ){
-        var page = fundsRepository.findAllByStateOrderBySettlementRequestedAtAsc(
+        var page = fundsRepository.findPendingSettlements(
                 State.PENDING_BANK_TRANSFER,
                 pageable
         );
@@ -328,19 +334,8 @@ public class OrderFundsService {
         return PagedResponse.of(
                 page,
                 page.getContent().stream()
-                        .map(funds -> {
-                            Order order = orderRepository.findById(funds.getOrderId())
-                                    .orElseThrow(() ->
-                                            new AppException(ErrorCode.ORDER_NOT_EXISTED)
-                                    );
-
-                            return AdminSettlementResponse.from(
-                                    funds,
-                                    order.getOrderCode(),
-                                    payoutRecipientId(order),
-                                    order.getReturnDeadline()
-                            );
-                        })
+                        .map(row -> AdminSettlementResponse.from(row.getFunds(), row.getOrderCode(),
+                                row.getRecipientId(), row.getReturnDeadline()))
                         .toList(),
                 pageable
         );
@@ -434,7 +429,7 @@ public class OrderFundsService {
         if (order.getStoreId() == null) return order.getSellerId();
         return storeRepository.findById(order.getStoreId())
                 .map(Store::getOwnerId)
-                .orElse(order.getSellerId());
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED));
     }
 
     private boolean hasBankAccount(User seller){

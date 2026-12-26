@@ -22,6 +22,8 @@ import java.util.UUID;
 
 @Repository
 public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecificationExecutor<Order> {
+    Page<Order> findBySellerIdAndStoreIdIsNullAndStatus(UUID sellerId, OrderStatus status, Pageable pageable);
+
     Page<AdminOrderSummaryResponse> findAllProjectedBy(Pageable pageable);
 
     Page<AdminOrderSummaryResponse> findAllProjectedByStatus(OrderStatus status, Pageable pageable);

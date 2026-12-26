@@ -6,6 +6,8 @@ import com.moldy.moldymarket.wallet.dto.request.CompleteWithdrawalRequest;
 import com.moldy.moldymarket.wallet.dto.request.RejectWithdrawal;
 import com.moldy.moldymarket.wallet.dto.request.WithdrawalRequest;
 import com.moldy.moldymarket.wallet.dto.response.WithdrawalResponse;
+import com.moldy.moldymarket.wallet.dto.response.AdminWithdrawalDetailResponse;
+import org.springframework.http.CacheControl;
 import com.moldy.moldymarket.wallet.service.WithdrawalService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -60,6 +62,14 @@ public class WithdrawalController {
     @GetMapping("/admin")
     public ResponseEntity<ApiResponse<List<WithdrawalResponse>>> getAllForAdmin() {
         return ResponseEntity.ok(ApiResponse.success(withdrawalService.getAllWithdrawalsForAdmin()));
+    }
+
+    @Operation(summary = "Chi tiết rút tiền, số tài khoản khi đang xử lý và minh chứng sau khi hoàn tất")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('" + PermissionConstants.ADMIN_PORTAL_ACCESS + "')")
+    @GetMapping("/admin/{id}")
+    public ResponseEntity<ApiResponse<AdminWithdrawalDetailResponse>> getDetail(@PathVariable Long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(withdrawalService.getAdminDetail(id)));
     }
 
     @Operation(summary = "Duyệt yêu cầu rút tiền",

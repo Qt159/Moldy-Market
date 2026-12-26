@@ -1,6 +1,7 @@
 package com.moldy.moldymarket.order.controller;
 
 import com.moldy.moldymarket.common.response.ApiResponse;
+import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.order.dto.request.AdminCancelOrderRequest;
 import com.moldy.moldymarket.order.dto.response.OrderResponse;
 import com.moldy.moldymarket.order.service.OrderService;
@@ -47,6 +48,13 @@ public class OrderController {
     @PostMapping("/buyer/{orderId}/confirm-received")
     ResponseEntity<ApiResponse<OrderResponse>> confirmReceived(@PathVariable UUID orderId) {
         return ResponseEntity.ok(ApiResponse.success(orderService.confirmReceivedByBuyer(orderId)));
+    }
+
+    @PreAuthorize("hasAuthority('" + PermissionConstants.ORDER_PROCESS + "')")
+    @GetMapping("/seller/me/pending")
+    ResponseEntity<ApiResponse<PagedResponse<OrderResponse>>> pendingPersonalSales(
+            @RequestParam(defaultValue = "1") int page) {
+        return ResponseEntity.ok(ApiResponse.success(orderService.getPendingPersonalSales(page)));
     }
 
     @PreAuthorize("hasAuthority('" + PermissionConstants.ORDER_PROCESS + "')")

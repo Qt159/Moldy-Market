@@ -50,7 +50,8 @@ class AdminAnalyticsControllerTest {
                 ),
                 new FinanceSnapshot(
                         BigDecimal.ZERO, 0, BigDecimal.ZERO, 0,
-                        BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0, BigDecimal.ZERO
+                        BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0,
+                        BigDecimal.ZERO, BigDecimal.ZERO, 0, BigDecimal.ZERO
                 ),
                 List.of(),
                 List.of(),

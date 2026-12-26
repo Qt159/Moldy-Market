@@ -1,6 +1,11 @@
 package com.moldy.moldymarket.wallet.service;
 
 import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+import com.moldy.moldymarket.wallet.dto.response.TransferEvidenceResponse;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.mapstruct.factory.Mappers;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.user.entity.User;
@@ -49,6 +54,7 @@ class WithdrawalServiceTest {
     @Mock ApplicationEventPublisher events;
     @Mock TransferEvidenceService transferEvidenceService;
     @Mock CurrentUser currentUser;
+    @Mock AdminAuditService audit;
 
     @InjectMocks WithdrawalService withdrawalService;
 
@@ -65,6 +71,39 @@ class WithdrawalServiceTest {
         wallet.setUserId(userId);
         wallet.setAvailableBalance(BigDecimal.valueOf(500000));
         wallet.setPendingWithdrawBalance(BigDecimal.ZERO);
+    }
+
+    @ParameterizedTest
+    @EnumSource(WithdrawalStatus.class)
+    void adminDetailLimitsAccountAndEvidenceToTheirRespectiveStates(WithdrawalStatus status) {
+        var withdrawal = new Withdrawal();
+        withdrawal.setId(42L);
+        withdrawal.setStatus(status);
+        withdrawal.setBankAccountNumber("0123456789");
+        when(withdrawalRepository.findByIdForUpdate(42L)).thenReturn(Optional.of(withdrawal));
+        when(withdrawalMapper.toWithdrawalResponse(withdrawal))
+                .thenReturn(Mappers.getMapper(WithdrawalMapper.class).toWithdrawalResponse(withdrawal));
+        var evidence = mock(TransferEvidenceResponse.class);
+        if (status == WithdrawalStatus.COMPLETED) {
+            when(transferEvidenceService.findForAdmin(TransferEvidenceService.REF_WITHDRAWAL, "42"))
+                    .thenReturn(Optional.of(evidence));
+        }
+        var result = withdrawalService.getAdminDetail(42L);
+        assertThat(result.withdrawal().maskedBankAccountNumber()).isEqualTo("****6789");
+        assertThat(result.toString()).doesNotContain("0123456789");
+        if (status == WithdrawalStatus.PROCESSING) {
+            assertThat(result.bankAccountNumber()).isEqualTo("0123456789");
+            verify(audit).recordWithdrawalAccountView(42L, status);
+        } else {
+            assertThat(result.bankAccountNumber()).isNull();
+            verifyNoInteractions(audit);
+        }
+        if (status == WithdrawalStatus.COMPLETED) {
+            assertThat(result.evidence()).isSameAs(evidence);
+        } else {
+            assertThat(result.evidence()).isNull();
+            verifyNoInteractions(transferEvidenceService);
+        }
     }
 
     @Test

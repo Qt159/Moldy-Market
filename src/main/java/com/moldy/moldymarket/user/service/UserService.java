@@ -9,6 +9,9 @@ import com.moldy.moldymarket.common.storage.enums.FileStatus;
 import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
 import com.moldy.moldymarket.security.refreshToken.service.RefreshTokenService;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
+import com.moldy.moldymarket.store.repository.StoreRepository;
+import com.moldy.moldymarket.user.dto.request.SettlementAccountRequest;
+import com.moldy.moldymarket.user.dto.response.SettlementAccountResponse;
 import com.moldy.moldymarket.user.dto.request.ChangePasswordRequest;
 import com.moldy.moldymarket.user.dto.request.LockUserRequest;
 import com.moldy.moldymarket.user.dto.request.UpdateProfileRequest;
@@ -41,6 +44,7 @@ import java.util.UUID;
 public class UserService {
 
     private final UserRepository userRepository;
+    private final StoreRepository storeRepository;
     private final UserRoleRepository userRoleRepository;
     private final PasswordEncoder passwordEncoder;
     private final UserMapper userMapper;
@@ -110,6 +114,47 @@ public class UserService {
             storedFileRepository.save(file);
         });
         user.setAvatarFileId(null);
+    }
+
+    private UUID requireStoreOwner(Authentication authentication) {
+        UUID id = ((CustomUserDetails) authentication.getPrincipal()).getUserId();
+        if (!storeRepository.existsByOwnerId(id)) {
+            throw new AppException(ErrorCode.STORE_ACCESS_DENIED);
+        }
+        return id;
+    }
+
+    public SettlementAccountResponse getSettlementAccount(Authentication authentication) {
+        User owner = userRepository.findById(requireStoreOwner(authentication))
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        return SettlementAccountResponse.from(owner);
+    }
+
+    @Transactional
+    public SettlementAccountResponse updateSettlementAccount(
+            Authentication authentication, SettlementAccountRequest request) {
+        User owner = userRepository.findByIdForUpdate(requireStoreOwner(authentication))
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        if (!passwordEncoder.matches(request.currentPassword(), owner.getPasswordHash())) {
+            throw new AppException(ErrorCode.INVALID_CREDENTIALS);
+        }
+        if (Boolean.TRUE.equals(request.linked())) {
+            if (request.bankName() == null || request.bankName().isBlank()
+                    || request.bankAccountNumber() == null || !request.bankAccountNumber().matches("[0-9]{6,50}")
+                    || owner.getFullName() == null || owner.getFullName().isBlank()) {
+                throw new AppException(ErrorCode.INVALID_REQUEST);
+            }
+            owner.setBankName(request.bankName().strip());
+            owner.setBankAccountNumber(request.bankAccountNumber());
+        } else if (Boolean.FALSE.equals(request.linked())
+                && request.bankName() == null && request.bankAccountNumber() == null) {
+            owner.setBankName(null);
+            owner.setBankAccountNumber(null);
+        } else {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        // Existing OrderFunds transfers retain their settlement-time snapshot.
+        return SettlementAccountResponse.from(owner);
     }
 
     // Change password

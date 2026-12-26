@@ -127,8 +127,9 @@ public class AdminAnalyticsService {
                 ? BigDecimal.ZERO
                 : completedRevenue.divide(BigDecimal.valueOf(completedOrders.size()), 0, RoundingMode.HALF_UP);
 
-        BigDecimal platformFeeRevenue = zeroIfNull(analyticsRepository.sumCapturedOrderFundsFeesInRange(
-                OrderFunds.State.CAPTURED, fromInstant, toInstant));
+        BigDecimal platformFeeRevenue = zeroIfNull(analyticsRepository.sumSettledOrderFundsFeesInRange(
+                List.of(OrderFunds.State.CAPTURED, OrderFunds.State.BANK_TRANSFER_COMPLETED),
+                fromInstant, toInstant));
 
         long activeUsers = analyticsRepository.countUsersByStatus(UserStatus.ACTIVE);
         long newUsersInRange = analyticsRepository.countUsersCreatedInRange(fromInstant, toInstant);
@@ -253,7 +254,10 @@ public class AdminAnalyticsService {
         long escrowHeldCount = 0;
         BigDecimal escrowDisputedAmount = BigDecimal.ZERO;
         long escrowDisputedCount = 0;
-        BigDecimal escrowCapturedAmount = BigDecimal.ZERO;
+        BigDecimal walletPayoutAmount = BigDecimal.ZERO;
+        BigDecimal completedBankTransferAmount = BigDecimal.ZERO;
+        BigDecimal pendingBankTransferAmount = BigDecimal.ZERO;
+        long pendingBankTransferCount = 0;
         BigDecimal escrowReleasedAmount = BigDecimal.ZERO;
 
         for (OrderFundsAggregateRow row : orderFundsRows) {
@@ -266,7 +270,12 @@ public class AdminAnalyticsService {
                     escrowHeldCount += row.count();
                 }
             } else if (row.state() == OrderFunds.State.CAPTURED) {
-                escrowCapturedAmount = escrowCapturedAmount.add(zeroIfNull(row.sellerPayoutAmount()));
+                walletPayoutAmount = walletPayoutAmount.add(zeroIfNull(row.sellerPayoutAmount()));
+            } else if (row.state() == OrderFunds.State.BANK_TRANSFER_COMPLETED) {
+                completedBankTransferAmount = completedBankTransferAmount.add(zeroIfNull(row.sellerPayoutAmount()));
+            } else if (row.state() == OrderFunds.State.PENDING_BANK_TRANSFER) {
+                pendingBankTransferAmount = pendingBankTransferAmount.add(zeroIfNull(row.sellerPayoutAmount()));
+                pendingBankTransferCount += row.count();
             } else if (row.state() == OrderFunds.State.REFUNDED) {
                 escrowReleasedAmount = escrowReleasedAmount.add(zeroIfNull(row.buyerPaidAmount()));
             }
@@ -290,7 +299,11 @@ public class AdminAnalyticsService {
                 escrowHeldCount,
                 escrowDisputedAmount,
                 escrowDisputedCount,
-                escrowCapturedAmount,
+                walletPayoutAmount.add(completedBankTransferAmount),
+                walletPayoutAmount,
+                completedBankTransferAmount,
+                pendingBankTransferAmount,
+                pendingBankTransferCount,
                 escrowReleasedAmount,
                 pendingWithdrawalAmount,
                 pendingWithdrawalCount,

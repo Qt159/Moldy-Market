@@ -29,15 +29,22 @@ public interface OrderFundsRepository extends JpaRepository<OrderFunds, UUID> {
                                @Param("fundsState") State fundsState,
                                @Param("cutoff") Instant cutoff);
 
+    interface SellerBalances {
+        BigDecimal getHeldBalance();
+        BigDecimal getPendingSettlementBalance();
+    }
+
+    // Read both amounts in one statement so a settlement transition cannot be counted twice.
     @Query("""
-            select coalesce(sum(f.sellerPayoutAmount), 0)
-            from Order o, OrderFunds f
-            where o.id = f.orderId
-              and o.sellerId = :sellerId
-              and f.state = :fundsState
+            select coalesce(sum(case when f.state = HELD then f.sellerPayoutAmount else 0 end), 0) as heldBalance,
+                   coalesce(sum(case when f.state = PENDING_BANK_TRANSFER then f.sellerPayoutAmount else 0 end), 0)
+                       as pendingSettlementBalance
+            from OrderFunds f join Order o on o.id = f.orderId
+            left join Store s on s.id = o.storeId
+            where ((o.storeId is null and o.sellerId = :recipientId) or s.ownerId = :recipientId)
+              and f.state in (HELD, PENDING_BANK_TRANSFER)
             """)
-    BigDecimal sumSellerAmountByState(@Param("sellerId") UUID sellerId,
-                                      @Param("fundsState") State fundsState);
+    SellerBalances getSellerBalances(@Param("recipientId") UUID recipientId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
@@ -46,7 +53,21 @@ public interface OrderFundsRepository extends JpaRepository<OrderFunds, UUID> {
             where f.orderId = :orderId""")
     Optional<OrderFunds> findByOrderIdForUpdate(@Param("orderId") UUID orderId);
 
-    Page<OrderFunds> findAllByStateOrderBySettlementRequestedAtAsc(
-            State state,
-            Pageable pageable);
+    interface PendingSettlement {
+        OrderFunds getFunds();
+        String getOrderCode();
+        UUID getRecipientId();
+        Instant getReturnDeadline();
+    }
+
+    @Query(value = """
+            select f as funds, o.orderCode as orderCode,
+                   case when o.storeId is null then o.sellerId else s.ownerId end as recipientId,
+                   o.returnDeadline as returnDeadline
+            from OrderFunds f join Order o on o.id = f.orderId
+            left join Store s on s.id = o.storeId
+            where f.state = :state
+            order by f.settlementRequestedAt, f.orderId
+            """, countQuery = "select count(f) from OrderFunds f where f.state = :state")
+    Page<PendingSettlement> findPendingSettlements(@Param("state") State state, Pageable pageable);
 }

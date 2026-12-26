@@ -3,9 +3,9 @@ package com.moldy.moldymarket.order.service;
 import com.moldy.moldymarket.adminaudit.AdminAuditEntry.Action;
 import com.moldy.moldymarket.adminaudit.AdminAuditService;
 import com.moldy.moldymarket.cart.service.CartService;
+import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
-import com.moldy.moldymarket.order.entity.CheckoutVoucher;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderItem;
 import com.moldy.moldymarket.order.enums.*;
@@ -59,6 +59,18 @@ class OrderLifecycleTest {
     Payment payment;
     Product product;
     User user;
+    @Test void pendingPersonalSalesUseCurrentSellerAndOneBasedPage() {
+        var page = org.springframework.data.domain.PageRequest.of(1, 20,
+                org.springframework.data.domain.Sort.by("createdAt", "id"));
+        when(orders.findBySellerIdAndStoreIdIsNullAndStatus(buyerId, OrderStatus.PENDING_CONFIRMED, page))
+                .thenReturn(org.springframework.data.domain.Page.empty(page));
+        var result = service.getPendingPersonalSales(2);
+        assertThat(result.page()).isEqualTo(2);
+        assertThat(result.content()).isEmpty();
+        verify(orders).findBySellerIdAndStoreIdIsNullAndStatus(buyerId, OrderStatus.PENDING_CONFIRMED, page);
+        assertThatThrownBy(() -> service.getPendingPersonalSales(0)).isInstanceOf(AppException.class);
+    }
+
     @BeforeEach void setup() {
         user=new User(); user.setId(buyerId);
         checkout=CheckoutGroup.builder().buyerId(buyerId).totalAmount(BigDecimal.TEN).build();
@@ -84,17 +96,13 @@ class OrderLifecycleTest {
     @Test
     void lockingSellerCancelsTheirPendingConfirmationCodOrdersAndReleasesTheHold() {
         var adminId = UUID.randomUUID();
-        var voucherId = UUID.randomUUID();
-        var voucher = mock(CheckoutVoucher.class);
-        when(voucher.getVoucherId()).thenReturn(voucherId);
-        when(checkoutVouchers.findAllByCheckoutGroupId(checkoutId)).thenReturn(List.of(voucher));
+        checkout.setVoucherId(UUID.randomUUID());
         when(orders.findPendingConfirmedIdsOfSeller(ownerId)).thenReturn(List.of(orderId));
 
         int n = service.cancelPendingConfirmedOrdersOfSeller(ownerId, adminId);
 
         assertThat(n).isEqualTo(1);
-        verify(voucherService).restoreConsumedVouchers(List.of(voucherId));
-        verify(voucherService).releaseRedemption(checkoutId);
+        verify(voucherService).restoreCancelledRedemptions(checkoutId, storeId, true);
         verify(offerRepository).findAllByCheckoutGroupIdAndProductIdIn(checkoutId, List.of(productId));
         assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(product.getReservedCheckoutId()).isNull();
@@ -191,7 +199,7 @@ class OrderLifecycleTest {
     @Test void buyerCannotCompleteUncollectedCod() {
         order.setStatus(OrderStatus.DELIVERED);
         assertThatThrownBy(() -> service.confirmReceivedByBuyer(orderId))
-                .isInstanceOf(com.moldy.moldymarket.common.exception.AppException.class)
+                .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode",
                         com.moldy.moldymarket.common.exception.ErrorCode.INVALID_ORDER_STATE);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.DELIVERED);
@@ -217,6 +225,7 @@ class OrderLifecycleTest {
     }
     @Test void cancellingUncollectedCodReleasesTheHoldWithoutRemovingCartItems() {
         service.cancelOrderFromBuyer(orderId);
+        verifyNoInteractions(voucherService);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(product.getReservedCheckoutId()).isNull();
         assertThat(checkout.getStatus()).isEqualTo(CheckoutGroupStatus.CANCELLED);
@@ -282,7 +291,7 @@ class OrderLifecycleTest {
         product.completeReservationFor(checkoutId, payment.getPaidAt());
         assertThat(product.getStatus()).isEqualTo(ProductStatus.SOLD);
         assertThatThrownBy(() -> service.cancelOrderByAdmin(orderId, "  "))
-                .isInstanceOf(com.moldy.moldymarket.common.exception.AppException.class);
+                .isInstanceOf(AppException.class);
         verifyNoInteractions(orderFundsService, products, audit);
         doAnswer(call -> {
             order.setStatus(OrderStatus.REFUNDED);
@@ -291,7 +300,7 @@ class OrderLifecycleTest {
 
         service.cancelOrderByAdmin(orderId, "  Seller permanently locked  ");
         assertThatThrownBy(() -> service.cancelOrderByAdmin(orderId, "Duplicate"))
-                .isInstanceOf(com.moldy.moldymarket.common.exception.AppException.class);
+                .isInstanceOf(AppException.class);
         assertThat(order.getCancelReason()).isEqualTo("Seller permanently locked");
         assertThat(order.getCancelReasonCode()).isEqualTo(CancelReasonCode.OTHER);
         assertThat(product.getStatus()).isEqualTo(ProductStatus.ACTIVE);

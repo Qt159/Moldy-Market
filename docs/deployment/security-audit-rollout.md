@@ -6,7 +6,7 @@
 
 Sao lưu RDS và áp dụng đủ các script migration chưa chạy trước khi khởi động Backend bản mới. Profile `prod` bật Hibernate `ddl-auto: validate` nên app sẽ dừng khởi động nếu thiếu bảng/cột.
 
-Thứ tự áp dụng toàn bộ 9 script trong [`deploy/sql/`](../../deploy/sql/):
+Thứ tự áp dụng các script cho bản settlement trong [`deploy/sql/`](../../deploy/sql/)
 
 1. [Trạng thái chờ thẩm định trên sản phẩm](../../deploy/sql/20261204-product-pending-appraisal.sql)
 2. [Báo cáo sản phẩm và nhật ký Admin Audit](../../deploy/sql/20261204-product-reports-admin-audit.sql)
@@ -17,8 +17,18 @@ Thứ tự áp dụng toàn bộ 9 script trong [`deploy/sql/`](../../deploy/sql
 7. [Lượt dùng voucher theo người mua (`voucher_redemptions`)](../../deploy/sql/20261206-voucher-redemptions.sql)
 8. [Khóa lạc quan `@Version` và idempotency rút tiền](../../deploy/sql/20261206-withdrawal-hardening.sql)
 9. [Thời hạn khóa tài khoản (`locked_until`) và trạng thái khóa shop liên đới](../../deploy/sql/20261207-timed-account-locks.sql)
+10. [Cập nhật ràng buộc trạng thái đối soát và thao tác Admin](../../deploy/sql/20261225-settlement-audit-actions.sql)
 
 Kiểm tra các checkout đang mở khi chuyển phiên bản. Script `20261206-voucher-redemptions.sql` backfill tối đa một lượt mỗi voucher và mỗi người mua, ưu tiên checkout đã `PAID` (`status = 1`). Nếu từng có nhiều checkout dùng cùng voucher trước khi vá, đối soát riêng.
+
+### Nâng cấp từ bản trước
+
+- Chạy lại bước 5 nếu bảng `order_funds` còn dùng cấu trúc ba trạng thái. Kiểm tra bảng `checkout_vouchers` của tính năng voucher nhiều shop đã tồn tại rồi chạy lại bước 7 để thay ràng buộc duy nhất trên `checkout_id`. Bước 10 cập nhật hai ràng buộc CHECK mặc định do Hibernate tạo trên PostgreSQL.
+- Dùng [truy vấn đối soát chỉ đọc](../../deploy/audit/settlement-recipients.sql) để tìm các đơn có người bán khác chủ shop, giao dịch ví thiếu hoặc lệch và khoản 0 đồng đang chờ chuyển. Xác minh chủ shop tại thời điểm chi tiền trước khi xử lý từng dòng. Truy vấn không thay đổi số dư.
+- Hủy đơn cuối của shop sẽ hoàn lượt dùng voucher shop. Voucher sàn chỉ hoàn khi hủy hết nhóm. Các đơn còn lại giữ nguyên phần giảm đã phân bổ. QR chung chưa thanh toán vẫn hủy cả nhóm. Với đơn đã thanh toán, đối chiếu khoản hoàn theo từng đơn với giao dịch gốc.
+- Đơn đã xác nhận được hoàn kho khi Admin hủy trước khi giao cho vận chuyển. Kiểm tra hàng đã gửi trước khi cho bán lại. Khoản giải ngân mới có giá trị 0 đồng chuyển từ `HELD` sang `CAPTURED` mà không phát sinh giao dịch.
+- `GET /api/v1/withdrawals/admin/{id}` yêu cầu vai trò Admin và quyền `ADMIN_PORTAL_ACCESS`. Chỉ yêu cầu `PROCESSING` trả số tài khoản đầy đủ và ghi nhật ký `WITHDRAWAL_ACCOUNT_VIEW`. Trạng thái `COMPLETED` trả minh chứng nếu có. Không lưu số tài khoản vào log hoặc bộ nhớ đệm của giao diện.
+- Dùng `canOpenDispute` trên chi tiết đơn của người mua. Máy chủ kiểm tra lại quyền và thời hạn khi nhận yêu cầu.
 
 ## Backend và phiên đăng nhập
 

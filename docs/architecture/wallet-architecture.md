@@ -1,16 +1,21 @@
 # MoldyMarket — Tài liệu Kiến trúc Module Wallet & Escrow (`wallet` + `order_funds`)
 
-> **Cập nhật theo mã nguồn `main`:** `2026-12-08` (`WalletController`, `WithdrawalController`, `EscrowController`, `WalletService`, `WithdrawalService`, `EscrowService`, `OrderFundsService`, `OrderFundsScheduler`)
+> Mục 1 và 2 mô tả cách tính số dư và giải ngân trên nhánh `feature/settlement`.
 
 ---
 
 ## 1. Tổng quan & Mô hình số dư
 
-Module `wallet` vận hành **Sổ cái nội bộ (`Wallet`, `WalletTransaction`, `Withdrawal`, `EscrowHold`)** cho người bán, thẩm định viên và người mua được hoàn tiền:
+Mỗi cá nhân có ví riêng. Hai API `GET /api/v1/wallets/me` và `GET /api/v1/wallets/{userId}/balance` trả các trường sau trong `data`.
 
-1. **`available_balance`:** Số dư khả dụng (rút được về tài khoản ngân hàng).
-2. **`held_balance`:** Số dư đang bị tạm giữ bởi `EscrowHold`.
-3. **`pending_withdraw_balance`:** Số dư đang chờ duyệt/xử lý rút tiền (`WithdrawalStatus.REQUESTED` / `PROCESSING`).
+| Trường | Ý nghĩa | Nguồn |
+|---|---|---|
+| `availableBalance` | Số dư có thể rút | `wallet.available_balance` |
+| `heldBalance` | Tiền bán hàng đang giữ | Tổng `seller_payout_amount` của các khoản `HELD` |
+| `pendingSettlementBalance` | Tiền bán hàng đang chờ chuyển khoản | Tổng `seller_payout_amount` của các khoản `PENDING_BANK_TRANSFER` |
+| `pendingWithdrawBalance` | Tiền đã yêu cầu rút từ ví | `wallet.pending_withdraw_balance` |
+
+Hai số dư tính từ `order_funds` trả về 0 khi không có khoản phù hợp. Đơn của shop thuộc về chủ shop, kể cả khi nhân viên đăng sản phẩm hoặc xử lý đơn. Nếu không xác định được chủ shop, hệ thống dừng giải ngân để đối soát. Đơn cá nhân có `storeId` trống thuộc về người bán. Hệ thống không tự chia tiền bán hàng hoặc trả lương cho nhân viên.
 
 Mỗi người dùng được tự động khởi tạo ví khi đăng ký (`AuthenticationService.register`) hoặc lazy-init an toàn (`WalletService.getOrCreateWallet`). Mọi biến động số dư đều ghi vào bảng append-only `wallet_transaction` với `idempotency_key` duy nhất (ví dụ `"order-payout:" + orderId`, `"dispute-refund:" + orderId`, `"wd-hold:" + id`).
 
@@ -21,7 +26,9 @@ Mỗi người dùng được tự động khởi tạo ví khi đăng ký (`Aut
 ### 2.1 Sổ tiền đơn hàng tự động (`order_funds` — Luồng Marketplace chính)
 Được bổ sung qua `deploy/sql/20261206-order-funds.sql`:
 - Khi thanh toán Online thành công (`CheckoutPaymentService`) hoặc Admin thu COD (`OrderService`), `OrderFundsService.recordCollectedPayment` tạo bản ghi `order_funds` (`HELD`).
-- Sau khi `Order` hoàn tất (`COMPLETED`) và qua hạn đổi trả **7 ngày** (`returnDeadline`), `OrderFundsScheduler` (60s) tự động chuyển `HELD → CAPTURED` và cộng `sellerPayoutAmount` vào `Wallet.availableBalance` (`TransactionType.RELEASE`).
+- Khi đơn đã `COMPLETED` và đến `returnDeadline`, `OrderFundsScheduler` kiểm tra các khoản đang giữ. Khoảng nghỉ mặc định giữa hai lượt kiểm tra là 60 giây.
+- Nếu người nhận có thông tin ngân hàng, khoản tiền chuyển sang `PENDING_BANK_TRANSFER`. Khi Admin xác nhận chuyển khoản kèm minh chứng, trạng thái chuyển sang `BANK_TRANSFER_COMPLETED` và số dư chờ giải ngân giảm tương ứng. Ví không được cộng lần nữa.
+- Nếu người nhận chưa có thông tin ngân hàng, khoản tiền chuyển sang `CAPTURED` và ví được cộng `sellerPayoutAmount` vào `availableBalance` với loại giao dịch `CAPTURE`. Khoản 0 đồng được tất toán trực tiếp.
 - Nếu Buyer khiếu nại và Admin `APPROVE`, `OrderFundsService.refundDisputedOrder` chuyển `HELD → REFUNDED` và cộng `buyerPaidAmount` vào ví Buyer (`TransactionType.REFUND`).
 
 ### 2.2 Bảng `escrow_holds` & `EscrowController` (`/api/v1/escrows`)

@@ -12,6 +12,8 @@ import com.moldy.moldymarket.common.storage.repository.StoredFileRepository;
 import com.moldy.moldymarket.role.entity.Role;
 import com.moldy.moldymarket.security.user.CustomUserDetails;
 import com.moldy.moldymarket.user.dto.request.ChangePasswordRequest;
+import com.moldy.moldymarket.user.dto.request.SettlementAccountRequest;
+import com.moldy.moldymarket.store.repository.StoreRepository;
 import com.moldy.moldymarket.user.dto.request.UpdateProfileRequest;
 import com.moldy.moldymarket.user.dto.request.UpdateUserStatusRequest;
 import com.moldy.moldymarket.user.dto.response.UserProfileReSponse;
@@ -52,6 +54,7 @@ class UserServiceTest {
 
     @Mock
     private UserRepository userRepository;
+    @Mock private StoreRepository storeRepository;
 
     @Mock
     private UserRoleRepository userRoleRepository;
@@ -85,6 +88,40 @@ class UserServiceTest {
         sampleUser.setPasswordHash("hashedOldPassword");
         sampleUser.setStatus(UserStatus.ACTIVE);
         sampleUser.setCreatedAt(Instant.now());
+    }
+
+    @Test
+    void onlyStoreOwnerCanManageSettlementAccount() {
+        Authentication auth = mockAuth(userId);
+        var request = new SettlementAccountRequest(true, "Bank", "0123456789", "password");
+        assertThatThrownBy(() -> userService.updateSettlementAccount(auth, request)).isInstanceOf(AppException.class);
+        assertThatThrownBy(() -> userService.getSettlementAccount(auth)).isInstanceOf(AppException.class);
+        verifyNoInteractions(userRepository);
+    }
+
+    @Test
+    void linksMaskedAccountAndUnlinksWithPassword() {
+        Authentication auth = mockAuth(userId);
+        when(storeRepository.existsByOwnerId(userId)).thenReturn(true);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(sampleUser));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(sampleUser));
+        when(passwordEncoder.matches("correct", "hashedOldPassword")).thenReturn(true);
+        var linked = userService.updateSettlementAccount(auth,
+                new SettlementAccountRequest(true, " Bank ", "0123456789", "correct"));
+        assertThat(linked.linked()).isTrue();
+        assertThat(linked.bankName()).isEqualTo("Bank");
+        assertThat(linked.maskedAccountNumber()).isEqualTo("****6789");
+        assertThat(userService.getSettlementAccount(auth)).isEqualTo(linked);
+        assertThatThrownBy(() -> userService.updateSettlementAccount(auth,
+                new SettlementAccountRequest(true, "Other", "1234567890", "wrong"))).isInstanceOf(AppException.class);
+        assertThatThrownBy(() -> userService.updateSettlementAccount(auth,
+                new SettlementAccountRequest(true, "Other", null, "correct"))).isInstanceOf(AppException.class);
+        assertThat(sampleUser.getBankAccountNumber()).isEqualTo("0123456789");
+        var cleared = userService.updateSettlementAccount(auth,
+                new SettlementAccountRequest(false, null, null, "correct"));
+        assertThat(cleared.linked()).isFalse();
+        assertThat(sampleUser.getBankAccountNumber()).isNull();
+        assertThat(sampleUser.getBankName()).isNull();
     }
 
     private Authentication mockAuth(UUID uid) {

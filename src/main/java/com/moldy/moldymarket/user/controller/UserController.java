@@ -3,6 +3,8 @@ package com.moldy.moldymarket.user.controller;
 import com.moldy.moldymarket.common.response.ApiResponse;
 import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.security.PermissionConstants;
+import com.moldy.moldymarket.user.dto.request.SettlementAccountRequest;
+import com.moldy.moldymarket.user.dto.response.SettlementAccountResponse;
 import com.moldy.moldymarket.user.dto.request.ChangePasswordRequest;
 import com.moldy.moldymarket.user.dto.request.UpdateProfileRequest;
 import com.moldy.moldymarket.user.dto.request.UpdateUserStatusRequest;
@@ -17,6 +19,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -52,6 +55,21 @@ public class UserController {
         return ResponseEntity.ok(
                 ApiResponse.success(userService.updateMyProfile(authentication, request))
         );
+    }
+
+    @PreAuthorize("hasRole('OWNER') and hasAuthority('" + PermissionConstants.BANK_ACCOUNT_MANAGE + "')")
+    @GetMapping("/me/settlement-account")
+    public ResponseEntity<ApiResponse<SettlementAccountResponse>> getSettlementAccount(Authentication authentication) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(userService.getSettlementAccount(authentication)));
+    }
+
+    @PreAuthorize("hasRole('OWNER') and hasAuthority('" + PermissionConstants.BANK_ACCOUNT_MANAGE + "')")
+    @PutMapping("/me/settlement-account")
+    public ResponseEntity<ApiResponse<SettlementAccountResponse>> updateSettlementAccount(
+            Authentication authentication, @Valid @RequestBody SettlementAccountRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(userService.updateSettlementAccount(authentication, request)));
     }
 
     @Operation(summary = "Đổi mật khẩu", description = "Đổi mật khẩu đăng nhập của tài khoản hiện tại")

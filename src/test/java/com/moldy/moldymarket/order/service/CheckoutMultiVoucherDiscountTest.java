@@ -118,6 +118,7 @@ class CheckoutMultiVoucherDiscountTest {
         });
         when(productRepository.findByIdForUpdate(productId)).thenReturn(java.util.Optional.of(product));
         when(storeAccessGuard.isStoreMember(storeId, buyerId)).thenReturn(false);
+        when(storeAccessGuard.findStoreOwnerId(storeId)).thenReturn(java.util.Optional.of(sellerId));
     }
 
     private Voucher storeVoucher() {

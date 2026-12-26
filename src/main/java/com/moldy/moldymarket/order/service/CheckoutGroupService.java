@@ -142,8 +142,9 @@ public class CheckoutGroupService {
         for (Product product : products) {
             UUID storeId = product.getStoreId();
             if (storeId != null && !storeOwnerIds.containsKey(storeId)) {
-                storeAccessGuard.findStoreOwnerId(storeId)
-                        .ifPresent(ownerId -> storeOwnerIds.put(storeId, ownerId));
+                UUID ownerId = storeAccessGuard.findStoreOwnerId(storeId)
+                        .orElseThrow(() -> new AppException(ErrorCode.SELLER_UNAVAILABLE));
+                storeOwnerIds.put(storeId, ownerId);
             }
         }
 
@@ -151,7 +152,7 @@ public class CheckoutGroupService {
                 .collect(Collectors.groupingBy(
                         product -> new OrderGroupKey(
                                 product.getStoreId() != null
-                                        ? storeOwnerIds.getOrDefault(product.getStoreId(), product.getSellerId())
+                                        ? storeOwnerIds.get(product.getStoreId())
                                         : product.getSellerId(),
                                 product.getStoreId())
                 ));
@@ -255,19 +256,40 @@ public class CheckoutGroupService {
 
         PaymentResponse paymentResponse = paymentService.getPaymentByCheckoutGroupId(id);
         List<CheckoutVoucher> applied = checkoutVoucherRepository.findAllByCheckoutGroupId(id);
+        var platform = findApplied(applied, VoucherIssuer.PLATFORM);
+        var store = findApplied(applied, VoucherIssuer.STORE);
+        var discount = Objects.requireNonNullElse(checkoutGroup.getDiscountAmount(), BigDecimal.ZERO);
+        var code = checkoutGroup.getVoucherCode();
+        // COD totals change on cancellation. Keep the original snapshots for reconciliation.
+        if (paymentResponse.method() == PaymentMethod.COD && !applied.isEmpty()
+                && checkoutGroup.getOrders().stream().anyMatch(o -> o.getStatus() == OrderStatus.CANCELLED)) {
+            var payable = checkoutGroup.getOrders().stream().filter(o -> o.getStatus() != OrderStatus.CANCELLED).toList();
+            var platformAmount = payable.stream().map(Order::getPlatformDiscount).filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            var storeAmount = payable.stream().map(Order::getShopDiscount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            platform = payable.isEmpty() ? null : withAmount(platform, platformAmount);
+            store = storeAmount.signum() == 0 ? null : withAmount(store, storeAmount);
+            discount = platformAmount.add(storeAmount);
+            code = platform != null ? platform.code() : store == null ? null : store.code();
+        }
         return CheckoutResponse.builder()
                 .id(checkoutGroup.getId())
                 .totalAmount(checkoutGroup.getTotalAmount())
-                .discountAmount(checkoutGroup.getDiscountAmount() == null ? BigDecimal.ZERO : checkoutGroup.getDiscountAmount())
-                .voucherCode(checkoutGroup.getVoucherCode())
+                .discountAmount(discount)
+                .voucherCode(code)
                 .expiredAt(checkoutGroup.getExpiredAt())
                 .orders(checkoutGroup.getOrders().stream()
                         .map(orderMapper::toSummary).toList())
                 .status(checkoutGroup.getStatus())
                 .paymentResponse(paymentResponse)
-                .platformVoucher(findApplied(applied, VoucherIssuer.PLATFORM))
-                .storeVoucher(findApplied(applied, VoucherIssuer.STORE))
+                .platformVoucher(platform)
+                .storeVoucher(store)
                 .build();
+    }
+
+    private CheckoutResponse.AppliedVoucher withAmount(CheckoutResponse.AppliedVoucher voucher, BigDecimal amount) {
+        return voucher == null ? null : new CheckoutResponse.AppliedVoucher(
+                voucher.code(), voucher.voucherId(), voucher.issuer(), amount);
     }
 
     /**

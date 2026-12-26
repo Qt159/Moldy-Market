@@ -10,6 +10,9 @@ import com.moldy.moldymarket.wallet.payout.PayoutService;
 import com.moldy.moldymarket.wallet.config.WithdrawalAutoApprovalProperties;
 import com.moldy.moldymarket.wallet.dto.request.WithdrawalRequest;
 import com.moldy.moldymarket.wallet.dto.response.WithdrawalResponse;
+import com.moldy.moldymarket.wallet.dto.response.AdminWithdrawalDetailResponse;
+import com.moldy.moldymarket.adminaudit.AdminAuditService;
+import com.moldy.moldymarket.security.PermissionConstants;
 import com.moldy.moldymarket.wallet.entity.Wallet;
 import com.moldy.moldymarket.wallet.entity.WalletTransaction;
 import com.moldy.moldymarket.wallet.entity.Withdrawal;
@@ -52,6 +55,23 @@ public class WithdrawalService {
     ApplicationEventPublisher events;
     CurrentUser currentUser;
     TransferEvidenceService transferEvidenceService;
+    AdminAuditService audit;
+
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('" + PermissionConstants.ADMIN_PORTAL_ACCESS + "')")
+    @Transactional
+    public AdminWithdrawalDetailResponse getAdminDetail(Long id) {
+        var withdrawal = withdrawalRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
+        String account = null;
+        if (withdrawal.getStatus() == WithdrawalStatus.PROCESSING) {
+            audit.recordWithdrawalAccountView(id, withdrawal.getStatus());
+            account = withdrawal.getBankAccountNumber();
+        }
+        var evidence = withdrawal.getStatus() == WithdrawalStatus.COMPLETED
+                ? transferEvidenceService.findForAdmin(TransferEvidenceService.REF_WITHDRAWAL, id.toString()).orElse(null)
+                : null;
+        return new AdminWithdrawalDetailResponse(withdrawalMapper.toWithdrawalResponse(withdrawal), account, evidence);
+    }
 
 
     @Transactional(timeout = 30)

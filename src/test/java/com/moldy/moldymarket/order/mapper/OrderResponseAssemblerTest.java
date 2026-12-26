@@ -1,6 +1,8 @@
 package com.moldy.moldymarket.order.mapper;
 
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
+import com.moldy.moldymarket.dispute.repository.DisputeRepository;
+import com.moldy.moldymarket.dispute.service.DisputeEligibility;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.payment.entity.Payment;
@@ -23,12 +25,35 @@ import static org.mockito.Mockito.*;
 
 class OrderResponseAssemblerTest {
     PaymentRepository payments;
+    DisputeRepository disputes = mock(DisputeRepository.class);
     OrderResponseAssembler assembler;
     UUID groupId = UUID.randomUUID();
     @BeforeEach void setup() {
         payments = Mockito.mock(PaymentRepository.class);
         assembler = new OrderResponseAssembler(Mappers.getMapper(OrderMapper.class), payments,
-                mock(com.moldy.moldymarket.order.repository.OrderFundsRepository.class));
+                mock(com.moldy.moldymarket.order.repository.OrderFundsRepository.class), disputes);
+    }
+
+    @Test void disputeDeadlineIsExclusive() {
+        var completed = order(OrderStatus.COMPLETED);
+        var deadline = Instant.parse("2026-12-01T10:00:00Z");
+        completed.setReturnDeadline(deadline);
+        assertThat(DisputeEligibility.rejection(completed, deadline.minusNanos(1))).isEmpty();
+        assertThat(DisputeEligibility.rejection(completed, deadline)).isPresent();
+        assertThat(DisputeEligibility.rejection(completed, deadline.plusNanos(1))).isPresent();
+    }
+
+    @Test void checksPaidOrdersForExistingDisputesInOneBatch() {
+        var paid = order(OrderStatus.SHIPPING);
+        var disputed = order(OrderStatus.DELIVERED);
+        for (var row : List.of(paid, disputed)) {
+            ReflectionTestUtils.setField(row, "id", UUID.randomUUID());
+            row.setPaidAt(Instant.now());
+        }
+        when(disputes.findBlockingOrderIds(anyCollection())).thenReturn(List.of(disputed.getId()));
+        var rows = assembler.toResponses(List.of(paid, disputed, order(OrderStatus.CONFIRMED)));
+        assertThat(rows).extracting(row -> row.canOpenDispute()).containsExactly(true, false, false);
+        verify(disputes).findBlockingOrderIds(anyCollection());
     }
 
     @Test void codUsesEachOrdersPaidAtWhileTheSharedPaymentRemainsPending() {

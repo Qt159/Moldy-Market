@@ -1,6 +1,8 @@
 package com.moldy.moldymarket.order.dto.response;
 
 import com.moldy.moldymarket.order.enums.OrderStatus;
+import com.moldy.moldymarket.order.enums.CancelReasonCode;
+import com.moldy.moldymarket.order.enums.CancelledBy;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
 
@@ -23,8 +25,23 @@ public record AdminOrderDetailResponse(
         Instant paidAt,
         Instant completedAt,
         Instant cancelledAt,
+        CancelledBy cancelledBy,
+        CancelReasonCode cancelReasonCode,
+        String cancelReason,
+        BigDecimal refundedAmount,
+        RefundStatus refundStatus,
         List<Item> items
 ) {
+    public enum RefundStatus { NOT_APPLICABLE, REFUNDED, RECONCILIATION_REQUIRED }
+
+    private static RefundStatus refundStatus(OrderResponse order) {
+        if (order.refundedAmount() != null) return RefundStatus.REFUNDED;
+        if (order.status() == OrderStatus.REFUNDED
+                || (order.status() == OrderStatus.CANCELLED && order.paidAt() != null)) {
+            return RefundStatus.RECONCILIATION_REQUIRED;
+        }
+        return RefundStatus.NOT_APPLICABLE;
+    }
     public record Item(Long id, String productName, BigDecimal unitPrice, int quantity) {}
 
     public static AdminOrderDetailResponse from(OrderResponse order) {
@@ -38,6 +55,7 @@ public record AdminOrderDetailResponse(
                 order.paymentMethod(), order.paymentStatus(),
                 order.createdAt(), order.confirmedAt(), order.shippedAt(),
                 order.deliveredAt(), order.paidAt(), order.completedAt(),
-                order.cancelledAt(), items);
+                order.cancelledAt(), order.cancelledBy(), order.cancelReasonCode(), order.cancelReason(),
+                order.refundedAmount(), refundStatus(order), items);
     }
 }

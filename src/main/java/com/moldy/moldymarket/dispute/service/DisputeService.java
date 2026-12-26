@@ -58,20 +58,8 @@ public class DisputeService {
 
         //validate order
         if(!order.getBuyerId().equals(user.getId())) throw new AppException(ErrorCode.ORDER_NOT_EXISTED);
-        if (order.getStatus() == OrderStatus.COMPLETED) {
-            if (order.getReturnDeadline() == null || !Instant.now().isBefore(order.getReturnDeadline()))
-                throw new AppException(ErrorCode.DISPUTE_PERIOD_EXPIRED);
-        } else if (order.getStatus() == OrderStatus.CONFIRMED
-                || order.getStatus() == OrderStatus.SHIPPING
-                || order.getStatus() == OrderStatus.DELIVERED) {
-            // Đơn chưa hoàn tất chỉ mở được khiếu nại khi đã thu tiền vào sổ ký quỹ (SePay hoặc COD đã thu hộ).
-            if (order.getPaidAt() == null) {
-                throw new AppException(ErrorCode.INVALID_ORDER_STATE);
-            }
-        } else {
-            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
-        }
-        if(order.getSellerId() == null) throw new AppException(ErrorCode.INVALID_ORDER);
+        var rejection = DisputeEligibility.rejection(order, Instant.now());
+        if (rejection.isPresent()) throw new AppException(rejection.get());
         var existingDispute = disputeRepository.findByOrderId(order.getId());
         if (request.imageFileIds() != null && request.imageUrls() != null && !request.imageUrls().isEmpty())
             throw new AppException(ErrorCode.INVALID_REQUEST, "Use either imageUrls or imageFileIds");

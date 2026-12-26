@@ -16,6 +16,7 @@ public interface OrderMapper {
     @Mapping(target = "paymentMethod", ignore = true)
     @Mapping(target = "paymentStatus", ignore = true)
     @Mapping(target = "refundedAmount", ignore = true)
+    @Mapping(target = "canOpenDispute", ignore = true)
     OrderResponse toOrderResponse(Order order);
 
 

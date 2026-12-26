@@ -10,6 +10,7 @@ public record WalletResponse(
         UUID userId,
         BigDecimal availableBalance,
         BigDecimal heldBalance,
+        BigDecimal pendingSettlementBalance,
         BigDecimal pendingWithdrawBalance,
         WalletStatus status){
 }

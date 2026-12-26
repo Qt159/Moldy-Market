@@ -3,14 +3,12 @@ package com.moldy.moldymarket.wallet.service;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
-import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.wallet.dto.response.WalletResponse;
 import com.moldy.moldymarket.wallet.entity.Wallet;
 import com.moldy.moldymarket.wallet.entity.WalletTransaction;
 import com.moldy.moldymarket.wallet.enums.TransactionType;
-import com.moldy.moldymarket.wallet.enums.WalletStatus;
 import com.moldy.moldymarket.wallet.mapper.WalletMapper;
 import com.moldy.moldymarket.wallet.repository.WalletRepository;
 import com.moldy.moldymarket.wallet.repository.WalletTransactionRepository;
@@ -20,6 +18,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
+import org.mapstruct.factory.Mappers;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
@@ -37,7 +37,8 @@ class WalletServiceTest {
     @Mock WalletRepository walletRepository;
     @Mock WalletTransactionRepository walletTransactionRepository;
     @Mock OrderFundsRepository orderFundsRepository;
-    @Mock WalletMapper walletMapper;
+    @Spy WalletMapper walletMapper = Mappers.getMapper(WalletMapper.class);
+    @Mock OrderFundsRepository.SellerBalances balances;
     @Mock CurrentUser currentUser;
     @Mock
     TransferEvidenceService transferEvidenceService;
@@ -75,34 +76,33 @@ class WalletServiceTest {
         Wallet otherWallet = new Wallet();
         otherWallet.setId(11L);
         otherWallet.setUserId(otherUserId);
-        WalletResponse mapped = new WalletResponse(
-                otherUserId, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, WalletStatus.ACTIVE);
         when(currentUser.findCurrentUser()).thenReturn(user);
         when(currentUser.hasRole("ADMIN")).thenReturn(true);
         when(walletRepository.findByUserId(otherUserId)).thenReturn(Optional.of(otherWallet));
-        when(walletMapper.toWalletResponse(otherWallet)).thenReturn(mapped);
-        when(orderFundsRepository.sumSellerAmountByState(otherUserId, OrderFunds.State.HELD))
-                .thenReturn(BigDecimal.valueOf(500000));
+        when(orderFundsRepository.getSellerBalances(otherUserId)).thenReturn(balances);
+        when(balances.getHeldBalance()).thenReturn(BigDecimal.valueOf(500000));
+        when(balances.getPendingSettlementBalance()).thenReturn(BigDecimal.valueOf(150000));
 
         WalletResponse result = walletService.getWalletByUserId(otherUserId);
         assertThat(result).isNotNull();
         assertThat(result.heldBalance()).isEqualByComparingTo("500000");
+        assertThat(result.pendingSettlementBalance()).isEqualByComparingTo("150000");
     }
 
     @Test
     void getMyWalletReusesExistingWalletSafelyAndComputesHeldBalanceFromOrderFunds() {
-        WalletResponse mapped = new WalletResponse(
-                userId, BigDecimal.valueOf(200000), BigDecimal.ZERO, BigDecimal.valueOf(50000), WalletStatus.ACTIVE);
+        wallet.setPendingWithdrawBalance(BigDecimal.valueOf(50000));
         when(currentUser.findCurrentUser()).thenReturn(user);
         when(walletRepository.findFirstByUserIdOrderByIdAsc(userId)).thenReturn(Optional.of(wallet));
-        when(walletMapper.toWalletResponse(wallet)).thenReturn(mapped);
-        when(orderFundsRepository.sumSellerAmountByState(userId, OrderFunds.State.HELD))
-                .thenReturn(BigDecimal.valueOf(350000));
+        when(orderFundsRepository.getSellerBalances(userId)).thenReturn(balances);
+        when(balances.getHeldBalance()).thenReturn(BigDecimal.valueOf(350000));
+        when(balances.getPendingSettlementBalance()).thenReturn(BigDecimal.valueOf(120000));
 
         WalletResponse result = walletService.getMyWallet();
         assertThat(result.userId()).isEqualTo(userId);
         assertThat(result.availableBalance()).isEqualByComparingTo("200000");
         assertThat(result.heldBalance()).isEqualByComparingTo("350000");
+        assertThat(result.pendingSettlementBalance()).isEqualByComparingTo("120000");
         assertThat(result.pendingWithdrawBalance()).isEqualByComparingTo("50000");
         verify(walletRepository, never()).saveAndFlush(any());
     }

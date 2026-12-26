@@ -200,6 +200,25 @@ public class VoucherService {
                 .param("checkoutId", checkoutId).update();
     }
 
+    // Removing the redemption and restoring its quantity are one atomic operation.
+    // A later cancellation in the same checkout cannot restore this voucher again.
+    @Transactional
+    public void restoreCancelledRedemptions(UUID checkoutId, UUID storeId, boolean wholeCheckout) {
+        if (!wholeCheckout && storeId == null) return;
+        var ids = jdbcClient.sql("""
+                DELETE FROM voucher_redemptions r USING vouchers v
+                WHERE r.checkout_id = :checkoutId AND r.voucher_id = v.id
+                  AND (:whole OR (v.issuer = 'STORE' AND v.store_id = :storeId))
+                RETURNING r.voucher_id
+                """).param("checkoutId", checkoutId).param("whole", wholeCheckout)
+                .param("storeId", storeId).query(UUID.class).list();
+        for (UUID id : ids.stream().sorted().toList()) {
+            if (voucherRepository.restoreOne(id) != 1) {
+                throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+            }
+        }
+    }
+
     @Transactional // xác nhận sử dụng
     public void finalizeReservation(UUID voucherId) {
         if (voucherRepository.finalizeReservation(voucherId) != 1) {
@@ -215,11 +234,6 @@ public class VoucherService {
     }
 
     @Transactional
-    public void restoreConsumed(UUID voucherId) {
-        voucherRepository.restoreOne(voucherId);
-    }
-
-    @Transactional
     public void reserveRedemptions(Collection<UUID> voucherIds, UUID userId, UUID checkoutId) {
         for (UUID voucherId : voucherIds) reserveRedemption(voucherId, userId, checkoutId);
     }
@@ -232,11 +246,6 @@ public class VoucherService {
     @Transactional
     public void releaseReservations(Collection<UUID> voucherIds) {
         for (UUID voucherId : voucherIds) releaseReservation(voucherId);
-    }
-
-    @Transactional
-    public void restoreConsumedVouchers(Collection<UUID> voucherIds) {
-        for (UUID voucherId : voucherIds) restoreConsumed(voucherId);
     }
 
     public BigDecimal calculateDiscount(Voucher voucher, BigDecimal eligibleAmount) {

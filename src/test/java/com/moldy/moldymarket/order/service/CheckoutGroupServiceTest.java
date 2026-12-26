@@ -345,6 +345,7 @@ class CheckoutGroupServiceTest {
         UUID storeId = UUID.randomUUID();
         ReflectionTestUtils.setField(product, "storeId", storeId);
         when(storeAccessGuard.isStoreMember(storeId, buyerId)).thenReturn(false);
+        when(storeAccessGuard.findStoreOwnerId(storeId)).thenReturn(Optional.of(product.getSellerId()));
         when(currentUser.findCurrentUser()).thenReturn(buyer);
         when(checkoutGroupRepository.save(any())).thenAnswer(invocation -> {
             CheckoutGroup checkout = invocation.getArgument(0);

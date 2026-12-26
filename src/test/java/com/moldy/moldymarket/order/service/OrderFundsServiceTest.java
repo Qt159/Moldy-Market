@@ -101,6 +101,18 @@ class OrderFundsServiceTest {
     }
 
     @Test
+    void zeroPayoutSettlesOnceWithoutBankOrWalletTransfer() {
+        var zero = new OrderFunds(orderId, BigDecimal.ZERO, now.minusSeconds(100));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(fundsRepository.findByOrderIdForUpdate(orderId)).thenReturn(Optional.of(zero));
+        service.releaseIfDue(orderId, now);
+        service.releaseIfDue(orderId, now);
+        assertThat(zero.getState()).isEqualTo(OrderFunds.State.CAPTURED);
+        verify(fundsRepository).save(zero);
+        verifyNoInteractions(userRepository, walletService, transferEvidenceService);
+    }
+
+    @Test
     @DisplayName("Does not release when order is not completed")
     void releaseIfDue_doesNothing_whenOrderNotCompleted() {
         order.setStatus(OrderStatus.DELIVERED);
@@ -147,6 +159,21 @@ class OrderFundsServiceTest {
         verify(walletService).creditSellerPayout(
                 sellerId, orderId, "ORDTEST01", new BigDecimal("500000.00"));
         verify(fundsRepository).save(funds);
+    }
+
+    @Test
+    void missingStoreRequiresReconciliationInsteadOfPayingTheListingAuthor() {
+        var storeId = UUID.randomUUID();
+        order.setStoreId(storeId);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(fundsRepository.findByOrderIdForUpdate(orderId)).thenReturn(Optional.of(funds));
+        when(storeRepository.findById(storeId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.releaseIfDue(orderId, now))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        assertThat(funds.getState()).isEqualTo(OrderFunds.State.HELD);
+        verifyNoInteractions(userRepository, walletService);
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.moldy.moldymarket.wallet.service;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
-import com.moldy.moldymarket.order.entity.OrderFunds;
 import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.wallet.dto.response.WalletResponse;
 import com.moldy.moldymarket.wallet.dto.response.WalletTransactionResponse;
@@ -57,7 +56,7 @@ public class WalletService {
         Wallet wallet = new Wallet();
         wallet.setUserId(userId);
         try{
-            walletMapper.toWalletResponse(walletRepository.save(wallet));
+            walletRepository.save(wallet);
         }catch (DataIntegrityViolationException ex){
             throw new AppException(ErrorCode.WALLET_EXISTED);
         }
@@ -83,19 +82,7 @@ public class WalletService {
     }
 
     private WalletResponse toWalletResponse(Wallet wallet) {
-        WalletResponse mapped = walletMapper.toWalletResponse(wallet);
-        if (mapped == null) {
-            return null;
-        }
-        BigDecimal heldBalance = orderFundsRepository.sumSellerAmountByState(
-                wallet.getUserId(), OrderFunds.State.HELD);
-        return new WalletResponse(
-                mapped.userId(),
-                mapped.availableBalance(),
-                heldBalance != null ? heldBalance : BigDecimal.ZERO,
-                mapped.pendingWithdrawBalance(),
-                mapped.status()
-        );
+        return walletMapper.toWalletResponse(wallet, orderFundsRepository.getSellerBalances(wallet.getUserId()));
     }
 
     @Transactional

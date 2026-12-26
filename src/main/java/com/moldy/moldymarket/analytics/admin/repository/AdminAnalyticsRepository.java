@@ -127,12 +127,12 @@ public interface AdminAnalyticsRepository extends JpaRepository<Order, UUID> {
     @Query("""
             SELECT COALESCE(SUM(f.buyerPaidAmount - f.sellerPayoutAmount), 0)
             FROM OrderFunds f
-            WHERE f.state = :capturedState
+            WHERE f.state IN :settledStates
               AND f.settledAt >= :fromInstant
               AND f.settledAt < :toInstant
             """)
-    BigDecimal sumCapturedOrderFundsFeesInRange(
-            @Param("capturedState") OrderFunds.State capturedState,
+    BigDecimal sumSettledOrderFundsFeesInRange(
+            @Param("settledStates") Collection<OrderFunds.State> settledStates,
             @Param("fromInstant") Instant fromInstant,
             @Param("toInstant") Instant toInstant
     );

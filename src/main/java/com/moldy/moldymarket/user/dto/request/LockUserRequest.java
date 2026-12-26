@@ -11,7 +11,7 @@ public record LockUserRequest(
         String reason,
 
         @Min(value = 1, message = "Lock duration must be at least 1 minute")
-        @Max(value = 365, message = "Lock duration must be at most 365 days")
+        @Max(value = 365 * 24 * 60, message = "Lock duration must be at most 365 days")
         Integer durationMinutes
 ) {
 }

@@ -16,6 +16,7 @@ import com.moldy.moldymarket.product.entity.ProductStatus;
 import com.moldy.moldymarket.offer.repository.OfferRepository;
 import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.enums.CancelReasonCode;
+import com.moldy.moldymarket.order.enums.CancelledBy;
 import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.mapper.OrderResponseAssembler;
 import com.moldy.moldymarket.order.repository.OrderRepository;
@@ -176,6 +177,18 @@ public class OrderService {
         return orderResponses.toResponse(order);
     }
 
+    @Transactional(readOnly = true)
+    public PagedResponse<OrderResponse> getPendingPersonalSales(int page) {
+        if (page < 1 || (long) (page - 1) * 20 > Integer.MAX_VALUE) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        UUID sellerId = currentUser.findCurrentUser().getId();
+        var pageable = PageRequest.of(page - 1, 20, Sort.by("createdAt", "id"));
+        var result = orderRepository.findBySellerIdAndStoreIdIsNullAndStatus(
+                sellerId, OrderStatus.PENDING_CONFIRMED, pageable);
+        return PagedResponse.of(result, orderResponses.toResponses(result.getContent()), pageable);
+    }
+
     @Transactional(timeout = 30)
     public OrderResponse confirmOrder(UUID orderId) {
         var locked = lockOrder(orderId);
@@ -302,6 +315,7 @@ public class OrderService {
             default -> false;
         };
         releaseCancelledItems(order, checkout, cod, hide, now);
+        restoreCancelledVouchers(checkout, order);
         applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
                 orderId, order.getBuyerId(), order.getSellerId(), actorId,
                 OrderStatus.PENDING_CONFIRMED, OrderStatus.CANCELLED));
@@ -322,13 +336,17 @@ public class OrderService {
         }
         offerRepository.findAllByCheckoutGroupIdAndProductIdIn(checkout.getId(), ids)
                 .forEach(offer -> offer.unlinkCheckoutGroup(checkout.getId(), now));
-        if (checkout.getOrders().stream().allMatch(o -> o.getStatus() == OrderStatus.CANCELLED
-                || o.getStatus() == OrderStatus.REFUNDED)) {
-            var vouchers = appliedVoucherIds(checkout.getId());
-            if (!vouchers.isEmpty()) {
-                voucherService.restoreConsumedVouchers(vouchers);
-                voucherService.releaseRedemption(checkout.getId());
-            }
+    }
+
+    private void restoreCancelledVouchers(CheckoutGroup checkout, Order cancelled) {
+        if (checkout.getVoucherId() == null && appliedVoucherIds(checkout.getId()).isEmpty()) return;
+        // Preserve the platform discount already allocated to every remaining order.
+        var remaining = checkout.getOrders().stream()
+                .filter(o -> o.getStatus() != OrderStatus.CANCELLED && o.getStatus() != OrderStatus.REFUNDED)
+                .toList();
+        if (remaining.isEmpty() || (cancelled.getStoreId() != null
+                && remaining.stream().noneMatch(o -> cancelled.getStoreId().equals(o.getStoreId())))) {
+            voucherService.restoreCancelledRedemptions(checkout.getId(), cancelled.getStoreId(), remaining.isEmpty());
         }
     }
 
@@ -364,6 +382,7 @@ public class OrderService {
         for (Order item : cancelled) {
             OrderStatus oldStatus = item.getStatus();
             item.setStatus(OrderStatus.CANCELLED);
+            item.setCancelledBy(CancelledBy.BUYER);
             item.setCancelledAt(now);
             item.setUpdatedAt(now);
             applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
@@ -380,16 +399,8 @@ public class OrderService {
                 voucherService.releaseRedemption(locked.checkout().getId());
             }
         } else {
-            CheckoutGroupStatus previousGroupStatus = locked.checkout().getStatus();
             updateCodGroup(locked.checkout(), locked.payment(), now);
-            if (previousGroupStatus != CheckoutGroupStatus.CANCELLED
-                    && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED) {
-                List<UUID> voucherIds = appliedVoucherIds(locked.checkout().getId());
-                if (!voucherIds.isEmpty()) {
-                    voucherService.restoreConsumedVouchers(voucherIds);
-                    voucherService.releaseRedemption(locked.checkout().getId());
-                }
-            }
+            restoreCancelledVouchers(locked.checkout(), order);
         }
         return orderResponses.toResponse(order);
     }
@@ -410,14 +421,18 @@ public class OrderService {
                 }
                 orderFundsService.refundPendingOrderOfLockedSeller(orderId, locked.payment());
                 order.setCancelReasonCode(CancelReasonCode.OTHER);
-                releaseCancelledItems(order, locked.checkout(), false, false, Instant.now());
             } else if (oldStatus == OrderStatus.CONFIRMED || oldStatus == OrderStatus.SHIPPING
                     || oldStatus == OrderStatus.DELIVERED) {
                 orderFundsService.refundCancelledOrder(orderId);
             } else {
                 throw invalidState();
             }
+            if (oldStatus == OrderStatus.PENDING_CONFIRMED || oldStatus == OrderStatus.CONFIRMED) {
+                releaseCancelledItems(order, locked.checkout(), false, false, Instant.now());
+            }
+            restoreCancelledVouchers(locked.checkout(), order);
             if (trimmedReason != null) {
+                order.setCancelReasonCode(CancelReasonCode.OTHER);
                 order.setCancelReason(trimmedReason);
             }
             audit.record(Action.ORDER_ADMIN_CANCEL, orderId, oldStatus, OrderStatus.REFUNDED);
@@ -446,20 +461,16 @@ public class OrderService {
         offerRepository.findAllByCheckoutGroupIdAndProductIdIn(locked.checkout().getId(), cancelledProductIds)
                 .forEach(offer -> offer.unlinkCheckoutGroup(locked.checkout().getId(), now));
         order.setStatus(OrderStatus.CANCELLED);
+        order.setCancelledBy(CancelledBy.ADMIN);
         order.setCancelledAt(now);
         if (trimmedReason != null) {
+            order.setCancelReasonCode(CancelReasonCode.OTHER);
             order.setCancelReason(trimmedReason);
         }
         order.setUpdatedAt(now);
 
-        CheckoutGroupStatus previousGroupStatus = locked.checkout().getStatus();
         updateCodGroup(locked.checkout(), locked.payment(), now);
-        if (previousGroupStatus != CheckoutGroupStatus.CANCELLED
-                && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED
-                && locked.checkout().getVoucherId() != null) {
-            voucherService.restoreConsumed(locked.checkout().getVoucherId());
-            voucherService.releaseRedemption(locked.checkout().getId());
-        }
+        restoreCancelledVouchers(locked.checkout(), order);
 
         audit.record(Action.ORDER_ADMIN_CANCEL, orderId, oldStatus, OrderStatus.CANCELLED);
         applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
@@ -494,21 +505,16 @@ public class OrderService {
                     .forEach(offer -> offer.unlinkCheckoutGroup(locked.checkout().getId(), now));
             OrderStatus oldStatus = order.getStatus();
             order.setStatus(OrderStatus.CANCELLED);
+            order.setCancelledBy(CancelledBy.SYSTEM);
+            order.setCancelReasonCode(CancelReasonCode.OTHER);
+            order.setCancelReason("Seller permanently locked");
             order.setCancelledAt(now);
             order.setUpdatedAt(now);
             applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
                     order.getId(), order.getBuyerId(), order.getSellerId(), actorId,
                     oldStatus, OrderStatus.CANCELLED));
-            CheckoutGroupStatus previousGroupStatus = locked.checkout().getStatus();
             updateCodGroup(locked.checkout(), locked.payment(), now);
-            if (previousGroupStatus != CheckoutGroupStatus.CANCELLED
-                    && locked.checkout().getStatus() == CheckoutGroupStatus.CANCELLED) {
-                List<UUID> voucherIds = appliedVoucherIds(locked.checkout().getId());
-                if (!voucherIds.isEmpty()) {
-                    voucherService.restoreConsumedVouchers(voucherIds);
-                    voucherService.releaseRedemption(locked.checkout().getId());
-                }
-            }
+            restoreCancelledVouchers(locked.checkout(), order);
             cancelledCount++;
         }
         return cancelledCount;
