@@ -5,6 +5,7 @@ import com.moldy.moldymarket.common.response.PagedResponse;
 import com.moldy.moldymarket.config.CurrentUser;
 import com.moldy.moldymarket.order.dto.response.AdminSettlementDetailResponse;
 import com.moldy.moldymarket.order.dto.request.CompleteBankTransferRequest;
+import com.moldy.moldymarket.order.dto.request.InvalidSettlementAccountRequest;
 import com.moldy.moldymarket.order.dto.response.AdminOrderDetailResponse;
 import com.moldy.moldymarket.order.dto.response.AdminOrderSummaryResponse;
 import com.moldy.moldymarket.order.dto.response.AdminSettlementResponse;
@@ -19,6 +20,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 
 import java.time.LocalDate;
 import java.util.UUID;
@@ -59,6 +63,20 @@ public class AdminOrderController {
         return ApiResponse.success(orderService.getAdminOrderDetail(orderId));
     }
 
+    @PostMapping("/{orderId}/settlement/claim")
+    public ApiResponse<Void> claimSettlement(@PathVariable UUID orderId) {
+        orderFundsService.claimSettlement(orderId, currentUser.findCurrentUser().getId());
+        return ApiResponse.success(null);
+    }
+
+    @PostMapping("/{orderId}/settlement/invalid-account")
+    public ApiResponse<Void> settleInvalidAccount(
+            @PathVariable UUID orderId, @Valid @RequestBody InvalidSettlementAccountRequest request) {
+        orderFundsService.settleInvalidAccount(orderId, currentUser.findCurrentUser().getId(),
+                request.reason(), request.confirmedNotTransferred());
+        return ApiResponse.success(null);
+    }
+
     //call after the admin has actually transferred the money
     @PostMapping("/{orderId}/settlement/complete")
     public ApiResponse<Void> completeBankTransfer(
@@ -78,11 +96,10 @@ public class AdminOrderController {
     }
 
     @GetMapping("/{orderId}/settlement")
-    public ApiResponse<AdminSettlementDetailResponse> getSettlement(
+    public ResponseEntity<ApiResponse<AdminSettlementDetailResponse>> getSettlement(
             @PathVariable UUID orderId
     ) {
-        return ApiResponse.success(
-                orderFundsService.getSettlement(orderId)
-        );
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(orderFundsService.getSettlement(orderId, currentUser.findCurrentUser().getId())));
     }
 }

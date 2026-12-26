@@ -250,6 +250,7 @@ class OrderFundsServiceTest {
                 "Settlement Seller",
                 now.minusSeconds(10)
         );
+        funds.claimTransfer(adminId);
 
         when(orderRepository.findByIdForUpdate(orderId))
                 .thenReturn(Optional.of(order));
@@ -443,6 +444,65 @@ class OrderFundsServiceTest {
     }
 
     @Test
+    void invalidAccountRequiresClaimantReasonAndExplicitNoTransferConfirmation() {
+        var storeId = UUID.randomUUID();
+        order.setStoreId(storeId);
+        funds.requestBankTransfer("Test bank", "0123456789", "Seller", now);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(fundsRepository.findByOrderIdForUpdate(orderId)).thenReturn(Optional.of(funds));
+        when(storeRepository.findByIdForUpdate(storeId)).thenReturn(
+                Optional.of(new Store(UUID.randomUUID(), "Shop", "", "Address")));
+        assertThatThrownBy(() -> service.settleInvalidAccount(orderId, adminId, "Name mismatch", true))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+        funds.claimTransfer(adminId);
+        assertThatThrownBy(() -> service.settleInvalidAccount(orderId, UUID.randomUUID(), "Name mismatch", true))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+        assertThatThrownBy(() -> service.settleInvalidAccount(orderId, adminId, "Name mismatch", false))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
+        assertThatThrownBy(() -> service.settleInvalidAccount(orderId, adminId, "    ", true))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
+        assertThat(funds.isPendingBankTransfer()).isTrue();
+        verifyNoInteractions(walletService, eventPublisher, fileStorageService);
+    }
+
+    @Test
+    void invalidAccountDoesNotRedirectPersonalSalesOrMissingStores() {
+        funds.requestBankTransfer("Test bank", "0123456789", "Seller", now);
+        funds.claimTransfer(adminId);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(fundsRepository.findByOrderIdForUpdate(orderId)).thenReturn(Optional.of(funds));
+        assertThatThrownBy(() -> service.settleInvalidAccount(orderId, adminId, "Name mismatch", true))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_ORDER_STATE);
+        order.setStoreId(UUID.randomUUID());
+        assertThatThrownBy(() -> service.settleInvalidAccount(orderId, adminId, "Name mismatch", true))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        verifyNoInteractions(walletService, eventPublisher);
+    }
+
+    @Test
+    void onlyClaimantCanReadBankInstructionsOrCompleteSettlement() {
+        funds.requestBankTransfer("Test bank", "0123456789", "Seller", now);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(fundsRepository.findByOrderIdForUpdate(orderId)).thenReturn(Optional.of(funds));
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+        when(fundsRepository.findById(orderId)).thenReturn(Optional.of(funds));
+        assertThat(service.getSettlement(orderId, adminId).settlement().bankAccountNumber()).isEqualTo("****6789");
+        assertThatThrownBy(() -> service.completeBankTransfer(orderId, List.of(evidenceId), null, adminId))
+                .isInstanceOf(AppException.class);
+        service.claimSettlement(orderId, adminId);
+        var first = funds.getTransferClaim();
+        service.claimSettlement(orderId, adminId);
+        assertThat(funds.getTransferClaim()).isSameAs(first);
+        var other = UUID.randomUUID();
+        assertThatThrownBy(() -> service.claimSettlement(orderId, other)).isInstanceOf(AppException.class);
+        assertThat(service.getSettlement(orderId, adminId).settlement().bankAccountNumber()).isEqualTo("0123456789");
+        assertThat(service.getSettlement(orderId, other).settlement().bankAccountNumber()).isEqualTo("****6789");
+        assertThatThrownBy(() -> service.completeBankTransfer(orderId, List.of(evidenceId), null, other))
+                .isInstanceOf(AppException.class);
+        verifyNoInteractions(fileStorageService, walletService);
+    }
+
+    @Test
     @DisplayName("Does not complete settlement when evidence validation fails")
     void completeBankTransfer_doesNotComplete_whenEvidenceValidationFails() {
         funds.requestBankTransfer(
@@ -451,6 +511,7 @@ class OrderFundsServiceTest {
                 "Settlement Seller",
                 now.minusSeconds(10)
         );
+        funds.claimTransfer(adminId);
 
         List<UUID> evidenceFileIds = List.of(evidenceId);
 

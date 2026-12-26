@@ -3,7 +3,9 @@ package com.moldy.moldymarket.wallet.dto.response;
 public record AdminWithdrawalDetailResponse(
         WithdrawalResponse withdrawal,
         String bankAccountNumber,
-        TransferEvidenceResponse evidence
+        TransferEvidenceResponse evidence,
+        boolean claimed,
+        boolean claimedByMe
 ) {
     @Override
     public String toString() {

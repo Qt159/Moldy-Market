@@ -139,7 +139,7 @@ public class UserService {
             throw new AppException(ErrorCode.INVALID_CREDENTIALS);
         }
         if (Boolean.TRUE.equals(request.linked())) {
-            if (request.bankName() == null || request.bankName().isBlank()
+            if (!request.detailsConfirmed() || request.bankName() == null || request.bankName().isBlank()
                     || request.bankAccountNumber() == null || !request.bankAccountNumber().matches("[0-9]{6,50}")
                     || owner.getFullName() == null || owner.getFullName().isBlank()) {
                 throw new AppException(ErrorCode.INVALID_REQUEST);

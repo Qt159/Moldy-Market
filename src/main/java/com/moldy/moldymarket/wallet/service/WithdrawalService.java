@@ -3,6 +3,7 @@ package com.moldy.moldymarket.wallet.service;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.config.CurrentUser;
+import com.moldy.moldymarket.wallet.entity.TransferClaim;
 import com.moldy.moldymarket.wallet.dto.request.CompleteWithdrawalRequest;
 import com.moldy.moldymarket.wallet.enums.EvidenceKind;
 import com.moldy.moldymarket.wallet.payout.PayoutResult;
@@ -63,14 +64,18 @@ public class WithdrawalService {
         var withdrawal = withdrawalRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
         String account = null;
-        if (withdrawal.getStatus() == WithdrawalStatus.PROCESSING) {
+        var claim = withdrawal.getTransferClaim();
+        boolean mine = withdrawal.getStatus() == WithdrawalStatus.PROCESSING
+                && claim != null && claim.belongsTo(currentUser.findCurrentUser().getId());
+        if (mine) {
             audit.recordWithdrawalAccountView(id, withdrawal.getStatus());
             account = withdrawal.getBankAccountNumber();
         }
         var evidence = withdrawal.getStatus() == WithdrawalStatus.COMPLETED
                 ? transferEvidenceService.findForAdmin(TransferEvidenceService.REF_WITHDRAWAL, id.toString()).orElse(null)
                 : null;
-        return new AdminWithdrawalDetailResponse(withdrawalMapper.toWithdrawalResponse(withdrawal), account, evidence);
+        return new AdminWithdrawalDetailResponse(withdrawalMapper.toWithdrawalResponse(withdrawal), account,
+                evidence, claim != null, mine);
     }
 
 
@@ -201,6 +206,7 @@ public class WithdrawalService {
     }
 
     private Withdrawal autoProcess(Withdrawal withdrawal){
+        withdrawal.setTransferClaim(TransferClaim.automated());
         withdrawal.setStatus(WithdrawalStatus.PROCESSING);
         withdrawal = withdrawalRepository.save(withdrawal);
 
@@ -255,6 +261,16 @@ public class WithdrawalService {
                 "Return money due to request #" + withdrawal.getId() + " unsuccessful"));
     }
 
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('" + PermissionConstants.ADMIN_PORTAL_ACCESS + "')")
+    @Transactional
+    public void claimTransfer(Long id) {
+        var withdrawal = withdrawalRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
+        requireStatus(withdrawal, WithdrawalStatus.PROCESSING);
+        withdrawal.setTransferClaim(TransferClaim.acquire(withdrawal.getTransferClaim(),
+                currentUser.findCurrentUser().getId()));
+    }
+
     //manual approval from admin
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional(timeout = 30)
@@ -275,6 +291,7 @@ public class WithdrawalService {
 
         UUID adminId = currentUser.findCurrentUser().getId();
 
+        TransferClaim.requireOwner(withdrawal.getTransferClaim(), adminId);
         transferEvidenceService.attach(
                 EvidenceKind.WITHDRAWAL,
                 TransferEvidenceService.REF_WITHDRAWAL,
@@ -311,6 +328,7 @@ public class WithdrawalService {
         Withdrawal withdrawal = withdrawalRepository.findByIdForUpdate(withdrawalId)
                 .orElseThrow(() -> new AppException(ErrorCode.WITHDRAWAL_NOT_EXISTED));
         requireStatus(withdrawal, WithdrawalStatus.PROCESSING);
+        TransferClaim.requireOwner(withdrawal.getTransferClaim(), currentUser.findCurrentUser().getId());
         return withdrawalMapper.toWithdrawalResponse(doFail(withdrawal, reason));
     }
 

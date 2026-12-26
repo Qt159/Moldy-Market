@@ -6,6 +6,8 @@ import com.moldy.moldymarket.common.storage.dto.response.MediaViewResponse;
 import com.moldy.moldymarket.common.storage.enums.FilePurpose;
 import com.moldy.moldymarket.common.storage.service.FileStorageService;
 import com.moldy.moldymarket.config.CurrentUser;
+import com.moldy.moldymarket.order.entity.OrderFunds;
+import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.moldymarket.wallet.dto.request.SubmitEvidenceRequest;
@@ -39,6 +41,7 @@ public class TransferEvidenceService {
             REF_DISPUTE_REFUND, EvidenceKind.BUYER_REFUND);
 
     TransferEvidenceRepository evidenceRepository;
+    OrderFundsRepository orderFundsRepository;
     WalletTransactionRepository walletTransactionRepository;
     FileStorageService fileStorageService;
     UserRepository userRepository;
@@ -94,6 +97,19 @@ public class TransferEvidenceService {
         if (!walletTransactionRepository.existsByReferenceTypeAndReferenceId(
                 request.referenceType(), request.referenceId())) {
             throw new AppException(ErrorCode.EVIDENCE_TRANSACTION_NOT_FOUND);
+        }
+        if (REF_SELLER_PAYOUT.equals(request.referenceType())) {
+            // An invalid-bank payout is a wallet credit, never a bank transfer.
+            UUID orderId;
+            try {
+                orderId = UUID.fromString(request.referenceId());
+            } catch (IllegalArgumentException ex) {
+                throw new AppException(ErrorCode.INVALID_REQUEST);
+            }
+            if (orderFundsRepository.findById(orderId)
+                    .filter(f -> f.getState() == OrderFunds.State.BANK_ACCOUNT_INVALID).isPresent()) {
+                throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+            }
         }
         UUID adminId = currentUser.findCurrentUser().getId();
         TransferEvidence saved = attach(kind, request.referenceType(), request.referenceId(),

@@ -15,6 +15,7 @@ import com.moldy.moldymarket.wallet.dto.request.WithdrawalRequest;
 import com.moldy.moldymarket.wallet.dto.response.WithdrawalResponse;
 import com.moldy.moldymarket.wallet.entity.Wallet;
 import com.moldy.moldymarket.wallet.entity.Withdrawal;
+import com.moldy.moldymarket.wallet.entity.TransferClaim;
 import com.moldy.moldymarket.wallet.enums.EvidenceKind;
 import com.moldy.moldymarket.wallet.enums.WithdrawalStatus;
 import com.moldy.moldymarket.wallet.mapper.WithdrawalMapper;
@@ -87,6 +88,10 @@ class WithdrawalServiceTest {
         if (status == WithdrawalStatus.COMPLETED) {
             when(transferEvidenceService.findForAdmin(TransferEvidenceService.REF_WITHDRAWAL, "42"))
                     .thenReturn(Optional.of(evidence));
+        }
+        if (status == WithdrawalStatus.PROCESSING) {
+            when(currentUser.findCurrentUser()).thenReturn(user);
+            withdrawalService.claimTransfer(42L);
         }
         var result = withdrawalService.getAdminDetail(42L);
         assertThat(result.withdrawal().maskedBankAccountNumber()).isEqualTo("****6789");
@@ -222,6 +227,8 @@ class WithdrawalServiceTest {
                 .thenReturn(Optional.of(wallet));
 
         user.setId(adminId);
+        withdrawal.setTransferClaim(null);
+        withdrawalService.claimTransfer(99L);
 
         when(withdrawalMapper.toWithdrawalResponse(withdrawal))
                 .thenReturn(mock(WithdrawalResponse.class));
@@ -456,12 +463,35 @@ class WithdrawalServiceTest {
     }
 
 
+    @Test
+    void onlyClaimantCanViewAccountCompleteOrFailWithdrawal() {
+        var withdrawal = createProcessingWithdrawal();
+        withdrawal.setTransferClaim(null);
+        withdrawal.setBankAccountNumber("0012345678");
+        when(withdrawalRepository.findByIdForUpdate(99L)).thenReturn(Optional.of(withdrawal));
+        when(currentUser.findCurrentUser()).thenReturn(user);
+        assertThat(withdrawalService.getAdminDetail(99L).bankAccountNumber()).isNull();
+        withdrawalService.claimTransfer(99L);
+        var first = withdrawal.getTransferClaim();
+        withdrawalService.claimTransfer(99L);
+        assertThat(withdrawal.getTransferClaim()).isSameAs(first);
+        user.setId(UUID.randomUUID());
+        assertThatThrownBy(() -> withdrawalService.claimTransfer(99L)).isInstanceOf(AppException.class);
+        assertThat(withdrawalService.getAdminDetail(99L).bankAccountNumber()).isNull();
+        assertThatThrownBy(() -> withdrawalService.complete(99L, null)).isInstanceOf(AppException.class);
+        assertThatThrownBy(() -> withdrawalService.fail(99L, "failed")).isInstanceOf(AppException.class);
+        withdrawal.setTransferClaim(TransferClaim.automated());
+        assertThatThrownBy(() -> withdrawalService.claimTransfer(99L)).isInstanceOf(AppException.class);
+        verifyNoInteractions(transferEvidenceService, walletRepository, audit);
+    }
+
     private Withdrawal createProcessingWithdrawal() {
         Withdrawal withdrawal = new Withdrawal();
         withdrawal.setId(99L);
         withdrawal.setWalletId(wallet.getId());
         withdrawal.setAmount(BigDecimal.valueOf(200000));
         withdrawal.setStatus(WithdrawalStatus.PROCESSING);
+        withdrawal.setTransferClaim(TransferClaim.acquire(null, userId));
         return withdrawal;
     }
 }

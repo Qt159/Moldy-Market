@@ -72,6 +72,13 @@ public class WithdrawalController {
                 .body(ApiResponse.success(withdrawalService.getAdminDetail(id)));
     }
 
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('" + PermissionConstants.ADMIN_PORTAL_ACCESS + "')")
+    @PostMapping("/admin/{id}/claim")
+    public ResponseEntity<ApiResponse<Void>> claim(@PathVariable Long id) {
+        withdrawalService.claimTransfer(id);
+        return ResponseEntity.ok(ApiResponse.success(null));
+    }
+
     @Operation(summary = "Duyệt yêu cầu rút tiền",
             description = "Admin phê duyệt yêu cầu rút tiền")
     @PreAuthorize("hasAuthority('" + PermissionConstants.ADMIN_PORTAL_ACCESS + "')")

@@ -139,6 +139,16 @@ public class NotificationEventFactory {
             return List.of();
         }
 
+        if (event.invalidBankReason() != null) {
+            return List.of(create(event.sellerId(), "SellerSettlementCreditedToWallet",
+                    NotificationType.SELLER_SETTLEMENT_COMPLETED, "WALLET", event.orderId().toString(),
+                    event.orderId() + ":invalid-bank-wallet-payout", false,
+                    "Tiền bán hàng đã được cộng vào ví",
+                    "Đơn #" + event.orderCode() + " đã được cộng " + formatVnd(event.amount())
+                            + " vào ví do thông tin ngân hàng không hợp lệ. Lý do: " + event.invalidBankReason()
+                            + ". Vui lòng kiểm tra lại tài khoản nhận tiền. Bạn có thể tạo yêu cầu rút tiền từ ví."));
+        }
+
         return List.of(create(
                 event.sellerId(),
                 "SellerSettlementCompleted",

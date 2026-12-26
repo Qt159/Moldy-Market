@@ -1,5 +1,6 @@
 package com.moldy.moldymarket.order.service;
 
+import com.moldy.moldymarket.wallet.entity.TransferClaim;
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
 import com.moldy.moldymarket.common.response.PagedResponse;
@@ -118,6 +119,37 @@ public class OrderFundsService {
     }
 
     @Transactional
+    public void claimSettlement(UUID orderId, UUID adminId) {
+        lockOrder(orderId);
+        var funds = fundsRepository.findByOrderIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED));
+        funds.claimTransfer(adminId);
+    }
+
+    @Transactional
+    public void settleInvalidAccount(UUID orderId, UUID adminId, String reason, boolean confirmedNotTransferred) {
+        // Serialize with bank completion and retain the original bank snapshot for reconciliation.
+        var order = lockOrder(orderId);
+        var funds = fundsRepository.findByOrderIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED));
+        if (order.getStoreId() == null || order.getStatus() != OrderStatus.COMPLETED) {
+            throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        }
+        if (!funds.isPendingBankTransfer()) throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        TransferClaim.requireOwner(funds.getTransferClaim(), adminId);
+        var ownerId = storeRepository.findByIdForUpdate(order.getStoreId())
+                .map(Store::getOwnerId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED));
+        funds.settleInvalidBankAccount(adminId, ownerId, reason, confirmedNotTransferred, Instant.now());
+        if (!walletService.creditSellerPayout(ownerId, orderId, order.getOrderCode(), funds.getSellerPayoutAmount())) {
+            // A pending transfer with an existing wallet entry must be reconciled before closing it.
+            throw new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        }
+        eventPublisher.publishEvent(new SellerSettlementCompletedEvent(orderId, ownerId, order.getOrderCode(),
+                funds.getSellerPayoutAmount(), funds.getInvalidBankReason()));
+    }
+
+    @Transactional
     public void completeBankTransfer(
             UUID orderId,
             List<UUID> evidenceFileIds,
@@ -144,6 +176,7 @@ public class OrderFundsService {
         if (!funds.isPendingBankTransfer()) {
             throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
         }
+        TransferClaim.requireOwner(funds.getTransferClaim(), adminId);
         UUID recipientId = payoutRecipientId(order);
 
         // 4. Validate and link every evidence file.
@@ -268,7 +301,19 @@ public class OrderFundsService {
 
         // 3. Validate cancellation and payment information.
         validateSellerCancellationRefund(order, payment);
+        refundHeldOrder(order);
+    }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refundUnconfirmedOrder(UUID orderId, Payment payment) {
+        var order = lockOrder(orderId);
+        if (order.getStatus() != OrderStatus.PENDING_CONFIRMED) throw new AppException(ErrorCode.INVALID_ORDER_STATE);
+        validateOnlinePayment(order, payment);
+        refundHeldOrder(order);
+    }
+
+    private void refundHeldOrder(Order order) {
+        UUID orderId = order.getId();
         // 4. Lock the financial record for this individual order.
         OrderFunds funds = fundsRepository
                 .findByOrderIdForUpdate(orderId)
@@ -342,7 +387,7 @@ public class OrderFundsService {
     }
 
     @Transactional(readOnly = true)
-    public AdminSettlementDetailResponse getSettlement(UUID orderId) {
+    public AdminSettlementDetailResponse getSettlement(UUID orderId, UUID viewerId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_EXISTED));
 
@@ -354,8 +399,8 @@ public class OrderFundsService {
         AdminSettlementResponse settlement = AdminSettlementResponse.from(
                 funds,
                 order.getOrderCode(),
-                payoutRecipientId(order),
-                order.getReturnDeadline()
+                funds.getFallbackWalletOwnerId() != null ? funds.getFallbackWalletOwnerId() : payoutRecipientId(order),
+                order.getReturnDeadline(), viewerId
         );
 
         TransferEvidenceResponse evidence = transferEvidenceService
@@ -365,7 +410,8 @@ public class OrderFundsService {
                 )
                 .orElse(null);
 
-        return new AdminSettlementDetailResponse(settlement, evidence);
+        return new AdminSettlementDetailResponse(settlement, evidence, order.getStoreId() != null,
+                funds.getInvalidBankReason());
     }
 
     private void validateSellerCancellationRefund(

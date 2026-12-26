@@ -40,5 +40,6 @@ public record OrderResponse(
         CancelReasonCode cancelReasonCode,
         String cancelReason,
         BigDecimal refundedAmount,
-        boolean canOpenDispute) {
+        boolean canOpenDispute,
+        Instant confirmationDeadline) {
 }

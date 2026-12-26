@@ -30,6 +30,7 @@ public record AdminOrderDetailResponse(
         String cancelReason,
         BigDecimal refundedAmount,
         RefundStatus refundStatus,
+        Instant confirmationDeadline,
         List<Item> items
 ) {
     public enum RefundStatus { NOT_APPLICABLE, REFUNDED, RECONCILIATION_REQUIRED }
@@ -56,6 +57,6 @@ public record AdminOrderDetailResponse(
                 order.createdAt(), order.confirmedAt(), order.shippedAt(),
                 order.deliveredAt(), order.paidAt(), order.completedAt(),
                 order.cancelledAt(), order.cancelledBy(), order.cancelReasonCode(), order.cancelReason(),
-                order.refundedAmount(), refundStatus(order), items);
+                order.refundedAmount(), refundStatus(order), order.confirmationDeadline(), items);
     }
 }

@@ -93,7 +93,7 @@ class UserServiceTest {
     @Test
     void onlyStoreOwnerCanManageSettlementAccount() {
         Authentication auth = mockAuth(userId);
-        var request = new SettlementAccountRequest(true, "Bank", "0123456789", "password");
+        var request = new SettlementAccountRequest(true, "Bank", "0123456789", "password", true);
         assertThatThrownBy(() -> userService.updateSettlementAccount(auth, request)).isInstanceOf(AppException.class);
         assertThatThrownBy(() -> userService.getSettlementAccount(auth)).isInstanceOf(AppException.class);
         verifyNoInteractions(userRepository);
@@ -106,19 +106,22 @@ class UserServiceTest {
         when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(sampleUser));
         when(userRepository.findById(userId)).thenReturn(Optional.of(sampleUser));
         when(passwordEncoder.matches("correct", "hashedOldPassword")).thenReturn(true);
+        assertThatThrownBy(() -> userService.updateSettlementAccount(auth,
+                new SettlementAccountRequest(true, "Bank", "0123456789", "correct", false)))
+                .isInstanceOf(AppException.class);
         var linked = userService.updateSettlementAccount(auth,
-                new SettlementAccountRequest(true, " Bank ", "0123456789", "correct"));
+                new SettlementAccountRequest(true, " Bank ", "0123456789", "correct", true));
         assertThat(linked.linked()).isTrue();
         assertThat(linked.bankName()).isEqualTo("Bank");
         assertThat(linked.maskedAccountNumber()).isEqualTo("****6789");
         assertThat(userService.getSettlementAccount(auth)).isEqualTo(linked);
         assertThatThrownBy(() -> userService.updateSettlementAccount(auth,
-                new SettlementAccountRequest(true, "Other", "1234567890", "wrong"))).isInstanceOf(AppException.class);
+                new SettlementAccountRequest(true, "Other", "1234567890", "wrong", true))).isInstanceOf(AppException.class);
         assertThatThrownBy(() -> userService.updateSettlementAccount(auth,
-                new SettlementAccountRequest(true, "Other", null, "correct"))).isInstanceOf(AppException.class);
+                new SettlementAccountRequest(true, "Other", null, "correct", true))).isInstanceOf(AppException.class);
         assertThat(sampleUser.getBankAccountNumber()).isEqualTo("0123456789");
         var cleared = userService.updateSettlementAccount(auth,
-                new SettlementAccountRequest(false, null, null, "correct"));
+                new SettlementAccountRequest(false, null, null, "correct", false));
         assertThat(cleared.linked()).isFalse();
         assertThat(sampleUser.getBankAccountNumber()).isNull();
         assertThat(sampleUser.getBankName()).isNull();

@@ -84,7 +84,7 @@ class StoreOrderHttpIntegrationTest {
         Role ownerRole = em.createQuery("select r from Role r where r.name='OWNER'", Role.class).getSingleResult();
         em.persist(new UserRole(buyer, userRole, null));
         em.persist(new UserRole(owner, ownerRole, store.getId()));
-        em.persist(new StoreStaff(store, staff, Set.of(PermissionConstants.ORDER_PROCESS)));
+        em.persist(new StoreStaff(store, staff, Set.of(PermissionConstants.ORDER_PROCESS, PermissionConstants.ORDER_CANCEL)));
         em.persist(new StoreStaff(store, deniedStaff, Set.of(PermissionConstants.PRODUCT_CREATE)));
         em.persist(new StoreStaff(otherStore, foreignStaff, Set.of(PermissionConstants.ORDER_PROCESS)));
         categoryId = em.createQuery("select c.id from Category c", UUID.class).setMaxResults(1).getSingleResult();
@@ -377,6 +377,8 @@ class StoreOrderHttpIntegrationTest {
         var seller = user();
         var shop = new Store(seller.getId(), "Concurrent cancellation " + UUID.randomUUID(), "", "Address");
         em.persist(shop);
+        Role role = em.createQuery("select r from Role r where r.name='OWNER'", Role.class).getSingleResult();
+        em.persist(new UserRole(seller, role, shop.getId()));
         var group = CheckoutGroup.builder().buyerId(customer.getId()).totalAmount(BigDecimal.TEN).build();
         group.setStatus(CheckoutGroupStatus.PAID);
         em.persist(group);
@@ -393,7 +395,9 @@ class StoreOrderHttpIntegrationTest {
                 target.getId(), product.getId(), product.getVersion(), bearer(seller));
     }
 
-    @Test void simultaneousSellerCancellationsRefundAndRestoreInventoryExactlyOnce() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void concurrentCancellationAndSecondActionHaveOnlyOneWinner(boolean confirmInstead) throws Exception {
         // The normal test transaction rolls back. Workers need a committed, independently removable order.
         var tx = new TransactionTemplate(transactions);
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -405,9 +409,11 @@ class StoreOrderHttpIntegrationTest {
                     .header("Authorization", fixture.token()).contentType("application/json")
                     .content("{\"reasonCode\":\"BUYER_REQUEST\"}"))
                     .andReturn().getResponse().getStatus();
+            Callable<Integer> confirm = () -> mvc.perform(post("/api/v1/orders/seller/{id}/confirm", fixture.orderId())
+                    .header("Authorization", fixture.token())).andReturn().getResponse().getStatus();
             var requests = tx.execute(status -> {
                 em.find(CheckoutGroup.class, fixture.checkoutId(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-                var results = List.of(pool.submit(cancel), pool.submit(cancel));
+                var results = List.of(pool.submit(cancel), pool.submit(confirmInstead ? confirm : cancel));
                 // PostgreSQL queues the second waiter behind the first. Follow both direct and indirect blockers.
                 org.awaitility.Awaitility.await().pollInSameThread().atMost(10, TimeUnit.SECONDS).until(() ->
                         ((Number) em.createNativeQuery("""
@@ -425,7 +431,14 @@ class StoreOrderHttpIntegrationTest {
             assertThat(List.of(requests.get(0).get(20, TimeUnit.SECONDS), requests.get(1).get(20, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(200, 400);
             tx.executeWithoutResult(status -> {
-                assertThat(em.find(Order.class, fixture.orderId()).getStatus()).isEqualTo(OrderStatus.CANCELLED);
+                var outcome = em.find(Order.class, fixture.orderId()).getStatus();
+                if (confirmInstead && outcome == OrderStatus.CONFIRMED) {
+                    assertThat(em.find(OrderFunds.class, fixture.orderId()).getState()).isEqualTo(OrderFunds.State.HELD);
+                    assertThat(ledger.findByIdempotencyKey("seller-cancel-refund:" + fixture.orderId())).isEmpty();
+                    assertThat(em.find(Product.class, fixture.productId()).getStatus()).isEqualTo(ProductStatus.SOLD);
+                    return;
+                }
+                assertThat(outcome).isEqualTo(OrderStatus.CANCELLED);
                 assertThat(em.find(OrderFunds.class, fixture.orderId()).getState()).isEqualTo(OrderFunds.State.REFUNDED);
                 var wallet = wallets.findByUserId(fixture.buyerId()).orElseThrow();
                 assertThat(wallet.getAvailableBalance()).isEqualByComparingTo(BigDecimal.TEN);
@@ -456,6 +469,8 @@ class StoreOrderHttpIntegrationTest {
         em.flush();
         em.remove(em.find(CheckoutGroup.class, fixture.checkoutId()));
         em.remove(em.find(Product.class, fixture.productId()));
+        em.createQuery("delete from UserRole r where r.user.id = :id")
+                .setParameter("id", fixture.ownerId()).executeUpdate();
         em.remove(em.find(Store.class, fixture.storeId()));
         em.remove(em.find(User.class, fixture.ownerId()));
         em.remove(em.find(User.class, fixture.buyerId()));
@@ -469,6 +484,14 @@ class StoreOrderHttpIntegrationTest {
 
     @Test void rejectsUnauthorizedStaffAndAdvancedOrders() throws Exception {
         String body = "{\"reasonCode\":\"BUYER_REQUEST\"}";
+        var processOnly = user();
+        var cancelOnly = user();
+        em.persist(new StoreStaff(em.find(Store.class, store.getId()), processOnly, Set.of(PermissionConstants.ORDER_PROCESS)));
+        em.persist(new StoreStaff(em.find(Store.class, store.getId()), cancelOnly, Set.of(PermissionConstants.ORDER_CANCEL)));
+        em.flush();
+        cancel(processOnly, pending, body).andExpect(status().isForbidden());
+        cancel(cancelOnly, pending, body).andExpect(status().isForbidden());
+        cancel(foreignStaff, pending, body).andExpect(status().isForbidden());
         cancel(deniedStaff, pending, body).andExpect(status().isForbidden());
         cancel(owner, confirmed, body).andExpect(status().isBadRequest());
     }

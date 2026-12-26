@@ -128,7 +128,8 @@ public class AdminAnalyticsService {
                 : completedRevenue.divide(BigDecimal.valueOf(completedOrders.size()), 0, RoundingMode.HALF_UP);
 
         BigDecimal platformFeeRevenue = zeroIfNull(analyticsRepository.sumSettledOrderFundsFeesInRange(
-                List.of(OrderFunds.State.CAPTURED, OrderFunds.State.BANK_TRANSFER_COMPLETED),
+                List.of(OrderFunds.State.CAPTURED, OrderFunds.State.BANK_TRANSFER_COMPLETED,
+                        OrderFunds.State.BANK_ACCOUNT_INVALID),
                 fromInstant, toInstant));
 
         long activeUsers = analyticsRepository.countUsersByStatus(UserStatus.ACTIVE);
@@ -269,7 +270,7 @@ public class AdminAnalyticsService {
                     escrowHeldAmount = escrowHeldAmount.add(zeroIfNull(row.sellerPayoutAmount()));
                     escrowHeldCount += row.count();
                 }
-            } else if (row.state() == OrderFunds.State.CAPTURED) {
+            } else if (row.state() == OrderFunds.State.CAPTURED || row.state() == OrderFunds.State.BANK_ACCOUNT_INVALID) {
                 walletPayoutAmount = walletPayoutAmount.add(zeroIfNull(row.sellerPayoutAmount()));
             } else if (row.state() == OrderFunds.State.BANK_TRANSFER_COMPLETED) {
                 completedBankTransferAmount = completedBankTransferAmount.add(zeroIfNull(row.sellerPayoutAmount()));

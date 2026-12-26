@@ -11,6 +11,7 @@ import com.moldy.moldymarket.payment.entity.Payment;
 import com.moldy.moldymarket.payment.enums.PaymentMethod;
 import com.moldy.moldymarket.payment.enums.PaymentStatus;
 import com.moldy.moldymarket.payment.repository.PaymentRepository;
+import com.moldy.moldymarket.order.service.SellerConfirmationPolicy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -30,6 +31,7 @@ public class OrderResponseAssembler {
     private final PaymentRepository paymentRepository;
     private final OrderFundsRepository fundsRepository;
     private final DisputeRepository disputes;
+    private final SellerConfirmationPolicy confirmationPolicy;
 
     public OrderResponse toResponse(Order order) {
         return toResponses(List.of(order)).get(0);
@@ -72,7 +74,8 @@ public class OrderResponseAssembler {
                 response.cancelledAt(), response.createdAt(), response.items(),
                 payment == null ? null : payment.getMethod(), paymentStatus(order, payment),
                 order.getPaidAt(), order.getCancelledBy(), order.getCancelReasonCode(),
-                order.getCancelReason(), refundedAmount, canOpenDispute);
+                order.getCancelReason(), refundedAmount, canOpenDispute,
+                confirmationPolicy.deadline(order, payment == null ? null : payment.getMethod()));
     }
 
     private PaymentStatus paymentStatus(Order order, Payment payment) {

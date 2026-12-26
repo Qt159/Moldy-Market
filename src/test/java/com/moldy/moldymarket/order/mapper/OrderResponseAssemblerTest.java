@@ -31,7 +31,8 @@ class OrderResponseAssemblerTest {
     @BeforeEach void setup() {
         payments = Mockito.mock(PaymentRepository.class);
         assembler = new OrderResponseAssembler(Mappers.getMapper(OrderMapper.class), payments,
-                mock(com.moldy.moldymarket.order.repository.OrderFundsRepository.class), disputes);
+                mock(com.moldy.moldymarket.order.repository.OrderFundsRepository.class), disputes,
+                new com.moldy.moldymarket.order.service.SellerConfirmationPolicy(24));
     }
 
     @Test void disputeDeadlineIsExclusive() {

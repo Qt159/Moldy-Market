@@ -18,6 +18,8 @@ Thứ tự áp dụng các script cho bản settlement trong [`deploy/sql/`](../
 8. [Khóa lạc quan `@Version` và idempotency rút tiền](../../deploy/sql/20261206-withdrawal-hardening.sql)
 9. [Thời hạn khóa tài khoản (`locked_until`) và trạng thái khóa shop liên đới](../../deploy/sql/20261207-timed-account-locks.sql)
 10. [Cập nhật ràng buộc trạng thái đối soát và thao tác Admin](../../deploy/sql/20261225-settlement-audit-actions.sql)
+11. [Bổ sung người nhận xử lý và thời điểm nhận lệnh chuyển](../../deploy/sql/20261226-transfer-claims.sql)
+12. [Quyết toán vào ví khi tài khoản ngân hàng không hợp lệ](../../deploy/sql/20261226-invalid-settlement-account.sql)
 
 Kiểm tra các checkout đang mở khi chuyển phiên bản. Script `20261206-voucher-redemptions.sql` backfill tối đa một lượt mỗi voucher và mỗi người mua, ưu tiên checkout đã `PAID` (`status = 1`). Nếu từng có nhiều checkout dùng cùng voucher trước khi vá, đối soát riêng.
 
@@ -27,8 +29,26 @@ Kiểm tra các checkout đang mở khi chuyển phiên bản. Script `20261206-
 - Dùng [truy vấn đối soát chỉ đọc](../../deploy/audit/settlement-recipients.sql) để tìm các đơn có người bán khác chủ shop, giao dịch ví thiếu hoặc lệch và khoản 0 đồng đang chờ chuyển. Xác minh chủ shop tại thời điểm chi tiền trước khi xử lý từng dòng. Truy vấn không thay đổi số dư.
 - Hủy đơn cuối của shop sẽ hoàn lượt dùng voucher shop. Voucher sàn chỉ hoàn khi hủy hết nhóm. Các đơn còn lại giữ nguyên phần giảm đã phân bổ. QR chung chưa thanh toán vẫn hủy cả nhóm. Với đơn đã thanh toán, đối chiếu khoản hoàn theo từng đơn với giao dịch gốc.
 - Đơn đã xác nhận được hoàn kho khi Admin hủy trước khi giao cho vận chuyển. Kiểm tra hàng đã gửi trước khi cho bán lại. Khoản giải ngân mới có giá trị 0 đồng chuyển từ `HELD` sang `CAPTURED` mà không phát sinh giao dịch.
-- `GET /api/v1/withdrawals/admin/{id}` yêu cầu vai trò Admin và quyền `ADMIN_PORTAL_ACCESS`. Chỉ yêu cầu `PROCESSING` trả số tài khoản đầy đủ và ghi nhật ký `WITHDRAWAL_ACCOUNT_VIEW`. Trạng thái `COMPLETED` trả minh chứng nếu có. Không lưu số tài khoản vào log hoặc bộ nhớ đệm của giao diện.
+- `GET /api/v1/withdrawals/admin/{id}` yêu cầu vai trò Admin và quyền `ADMIN_PORTAL_ACCESS`. Chỉ Admin đã nhận xử lý yêu cầu `PROCESSING` được xem số tài khoản đầy đủ và ghi nhật ký `WITHDRAWAL_ACCOUNT_VIEW`. Trạng thái `COMPLETED` trả minh chứng nếu có. Không lưu số tài khoản vào log hoặc bộ nhớ đệm của giao diện.
 - Dùng `canOpenDispute` trên chi tiết đơn của người mua. Máy chủ kiểm tra lại quyền và thời hạn khi nhận yêu cầu.
+
+### Trước khi bật phiên bản có hạn xác nhận và nhận lệnh chuyển
+
+1. Đối soát các đơn `PENDING_CONFIRMED` cũ. Hạn xác nhận mặc định là 24 giờ (`order.confirmation.timeout-hours`, số nguyên dương), tính từ lúc đặt COD hoặc khi đơn online đã được thanh toán. Đơn cũ quá hạn có thể bị hủy ngay ở lần quét đầu tiên. Kiểm tra đồng hồ hệ thống, hàng đã giao ngoài hệ thống và khả năng hoàn ví trước khi chạy.
+2. Kiểm tra `order.completion.enabled`. Khi tắt, cả tác vụ hủy đơn quá hạn và tự hoàn tất đều dừng, nhưng API vẫn chặn xác nhận muộn. Chu kỳ quét quá hạn mặc định là 60 giây (`order.confirmation.interval-ms`). Kiểm tra log `Failed to expire seller confirmation` và đối soát khoản giữ nếu thiếu hoặc lệch tiền.
+3. Rà quyền nhân viên đang có `ORDER_PROCESS`. Chỉ bổ sung `ORDER_CANCEL` cho người được chủ shop cho phép hủy. Chủ shop vẫn quản lý đơn của shop mình.
+4. Tạm dừng thao tác ngân hàng, kiểm tra sao kê của tất cả khoản `PENDING_BANK_TRANSFER` và lệnh rút `PROCESSING` còn mở. Bước 11 chỉ thêm cột, không xác định ai đã chuyển tiền trước đó. Dừng các phiên bản cũ còn cho hoàn tất không qua nhận việc, áp dụng SQL rồi triển khai đồng bộ backend và giao diện Admin.
+5. Admin nhận khoản giải ngân bằng `POST /api/v1/admin/orders/{orderId}/settlement/claim` hoặc nhận lệnh rút đã duyệt bằng `POST /api/v1/withdrawals/admin/{id}/claim`. Kiểm tra mã đơn hoặc mã lệnh rút, tên, tài khoản, số tiền và sao kê trước khi chuyển. Dùng cùng tài khoản Admin để nộp minh chứng. Nếu nhận phản hồi 409, tải lại và dừng chuyển.
+6. Nếu đã chuyển mà tải tệp lỗi, giữ nguyên lệnh và bổ sung minh chứng. Chỉ đánh dấu lệnh rút thất bại khi đã xác nhận tiền chưa rời ngân hàng. Nếu Admin phụ trách không thể tiếp tục, tạm dừng và đối soát thủ công. Không tự xóa thông tin nhận xử lý.
+
+### K08 · Đối chiếu thông tin người thụ hưởng
+
+Áp dụng bước 12 sau bước 11 trước khi khởi động backend với schema hiện có. Cập nhật cả hai giao diện cùng phiên bản. Kiểm tra các lệnh đang chờ với sao kê trước khi cho phép xử lý. Script không tự chuyển tiền hay cộng lại số dư.
+
+1. Khi liên kết hoặc thay đổi ngân hàng, chủ shop kiểm tra tên người hưởng, tên ngân hàng, số tài khoản và xác nhận trách nhiệm. API cập nhật nhận `detailsConfirmed=true` cùng mật khẩu hiện tại. Gỡ liên kết không yêu cầu cờ này. Thay đổi chỉ áp dụng cho khoản chưa lập lệnh chuyển.
+2. Admin đã nhận lệnh kiểm tra tài khoản tại ngân hàng. Khác ngân hàng chuyển và nhận vẫn được phép. Nếu tiền đã chuyển, chỉ nộp minh chứng. Nếu trạng thái ngân hàng chưa rõ hoặc còn giao dịch đang chờ, dừng và đối soát.
+3. Chỉ khi xác định thông tin sai và chưa chuyển, chọn **Tài khoản không hợp lệ**. Nhập lý do gửi cho chủ shop, tránh ghi số tài khoản. Đối chiếu mã đơn và số tiền, xác nhận chưa chuyển rồi chọn **Cộng vào ví chủ shop**. Không dùng luồng này cho đơn cá nhân hay lệnh rút tiền.
+4. Kiểm tra trạng thái `BANK_ACCOUNT_INVALID`, lý do, Admin đã nhận xử lý, thời gian quyết toán và đúng một giao dịch `ORDER_PAYOUT` vào ví chủ shop. Nếu mất kết nối, tải lại chi tiết và kiểm tra sổ ví trước khi tiếp tục. Không chuyển thêm qua ngân hàng.
 
 ## Backend và phiên đăng nhập
 

@@ -7,6 +7,10 @@ public record SellerSettlementCompletedEvent(
         UUID orderId,
         UUID sellerId,
         String orderCode,
-        BigDecimal amount
+        BigDecimal amount,
+        String invalidBankReason
 ) {
+    public SellerSettlementCompletedEvent(UUID orderId, UUID sellerId, String orderCode, BigDecimal amount) {
+        this(orderId, sellerId, orderCode, amount, null);
+    }
 }

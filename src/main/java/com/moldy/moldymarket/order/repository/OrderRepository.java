@@ -47,6 +47,14 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
     List<UUID> findDeliveredOrderIdsReadyForCompletion(@Param("status") OrderStatus status,
                                                         @Param("cutoff") Instant cutoff);
 
+    @Query("""
+            select o.id from Order o
+            where o.status = :status and o.checkoutGroup is not null
+              and coalesce(o.paidAt, o.createdAt) <= :cutoff
+            order by o.createdAt, o.id
+            """)
+    List<UUID> findExpiredConfirmations(@Param("status") OrderStatus status, @Param("cutoff") Instant cutoff);
+
     List<Order> findAllByBuyerIdOrderByCreatedAtDesc(@Param("buyerId") UUID buyerId);
 
     @Query(value = """

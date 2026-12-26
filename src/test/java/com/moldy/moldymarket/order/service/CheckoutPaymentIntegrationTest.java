@@ -62,6 +62,11 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import com.moldy.moldymarket.common.storage.entity.StoredFile;
+import com.moldy.moldymarket.common.storage.enums.FilePurpose;
+import com.moldy.moldymarket.common.storage.enums.FileStatus;
+import com.moldy.moldymarket.wallet.dto.request.SubmitEvidenceRequest;
+import com.moldy.moldymarket.wallet.service.TransferEvidenceService;
 import java.nio.file.Path;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -129,6 +134,10 @@ class CheckoutPaymentIntegrationTest {
         jdbc.execute(Files.readString(Path.of("deploy/sql/20261206-voucher-redemptions.sql")));
         jdbc.execute(Files.readString(Path.of("deploy/sql/20261225-settlement-audit-actions.sql")));
         jdbc.execute(Files.readString(Path.of("deploy/sql/20261206-withdrawal-hardening.sql")));
+        jdbc.execute(Files.readString(Path.of("deploy/sql/20261226-transfer-claims.sql")));
+        var invalidAccountMigration = Files.readString(Path.of("deploy/sql/20261226-invalid-settlement-account.sql"));
+        jdbc.execute(invalidAccountMigration);
+        jdbc.execute(invalidAccountMigration);
         jdbc.execute(Files.readString(Path.of("deploy/sql/20261206-product-description-size.sql")));
         jdbc.execute(Files.readString(Path.of("deploy/sql/20261207-timed-account-locks.sql")));
     }
@@ -360,6 +369,7 @@ class CheckoutPaymentIntegrationTest {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 otherSellerEmail, "unused", List.of(new SimpleGrantedAuthority("ROLE_ADMIN"),
                 new SimpleGrantedAuthority("ADMIN_PORTAL_ACCESS"))));
+        controller.claim(id);
         var result = controller.getDetail(id);
         assertThat(result.getHeaders().getCacheControl()).contains("no-store");
         em.flush();
@@ -430,6 +440,129 @@ class CheckoutPaymentIntegrationTest {
         assertVoucherBalance(1, 1);
     }
 
+    @Test void confirmationTimeoutRefundsEachPaidOrderOnlyOnceAndRestoresVouchersByShop() {
+        var checkout = checkoutWithBothVouchers(PaymentMethod.ONLINE_BANKING);
+        transferService.process(incoming(checkout.id()));
+        var shop = checkout.orders().stream().filter(o -> sellerId.equals(o.sellerId())).findFirst().orElseThrow();
+        var other = checkout.orders().stream().filter(o -> !shop.id().equals(o.id())).findFirst().orElseThrow();
+        var paidAt = em.find(Order.class, shop.id()).getPaidAt();
+        var deadline = paidAt.plusSeconds(86400);
+        assertThat(orders.getAdminOrderDetail(shop.id()).confirmationDeadline()).isEqualTo(deadline);
+        orders.expireSellerConfirmation(shop.id(), deadline.minusSeconds(1));
+        assertThat(orders.findExpiredConfirmations(deadline)).contains(shop.id());
+        orders.expireSellerConfirmation(shop.id(), deadline);
+        orders.expireSellerConfirmation(shop.id(), deadline.plusSeconds(1));
+        var detail = orders.getAdminOrderDetail(shop.id());
+        assertThat(detail.cancelledBy()).isEqualTo(CancelledBy.SYSTEM);
+        assertThat(detail.refundedAmount()).isEqualByComparingTo(shop.totalAmount());
+        assertThat(balance(buyerId)).isEqualByComparingTo(shop.totalAmount());
+        assertThat(em.find(Product.class, productIds.get(0)).getStatus()).isEqualTo(ProductStatus.ACTIVE);
+        assertThat(em.find(Order.class, other.id()).getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
+        assertVoucherBalance(0, 1);
+        orders.expireSellerConfirmation(other.id(), deadline.plusSeconds(2));
+        assertVoucherBalance(1, 1);
+        assertThat(balance(buyerId)).isEqualByComparingTo(checkout.totalAmount());
+    }
+
+    @Test void missingFundsBlockTimeoutWithoutReleasingTheSoldItem() {
+        var checkout = create(PaymentMethod.ONLINE_BANKING, productIds.subList(0, 2));
+        transferService.process(incoming(checkout.id()));
+        var row = checkout.orders().get(0);
+        var productId = row.items().get(0).productId();
+        tx.executeWithoutResult(status -> em.remove(em.find(OrderFunds.class, row.id())));
+        var due = Instant.now().plusSeconds(90000);
+        assertThatThrownBy(() -> orders.expireSellerConfirmation(row.id(), due))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        assertThat(em.find(Order.class, row.id()).getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
+        assertThat(em.find(Product.class, productId).getStatus()).isEqualTo(ProductStatus.SOLD);
+        assertThat(balance(buyerId)).isZero();
+    }
+
+    private void authenticatePortalAdmin(String email) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                email, "unused", List.of(new SimpleGrantedAuthority("ROLE_ADMIN"),
+                new SimpleGrantedAuthority("ADMIN_PORTAL_ACCESS"))));
+    }
+
+    @Test void onlyOneAdminCanClaimAnUnpaidSettlement(
+            @Autowired com.moldy.moldymarket.order.controller.AdminOrderController controller) throws Exception {
+        var checkout = create(PaymentMethod.ONLINE_BANKING, productIds.subList(0, 2));
+        transferService.process(incoming(checkout.id()));
+        var orderId = checkout.orders().get(0).id();
+        tx.executeWithoutResult(status -> em.find(OrderFunds.class, orderId)
+                .requestBankTransfer("Test", "0123456789", "Seller", Instant.now()));
+        var winner = competeForClaim(() -> controller.claimSettlement(orderId));
+        authenticatePortalAdmin(winner);
+        var details = controller.getSettlement(orderId);
+        assertThat(details.getHeaders().getCacheControl()).contains("no-store");
+        assertThat(details.getBody().data().settlement().bankAccountNumber()).isEqualTo("0123456789");
+        authenticatePortalAdmin(winner.equals(sellerEmail) ? otherSellerEmail : sellerEmail);
+        assertThat(controller.getSettlement(orderId).getBody().data().settlement().bankAccountNumber())
+                .isEqualTo("****6789");
+        assertThat(fundsService.getPendingBankSettlements(PageRequest.of(0, 20)).content())
+                .allSatisfy(row -> assertThat(row.bankAccountNumber()).isEqualTo("****6789"));
+    }
+
+    @Test void onlyOneAdminCanClaimAProcessingWithdrawal(@Autowired WithdrawalController controller) throws Exception {
+        var id = tx.execute(status -> {
+            var withdrawal = new Withdrawal();
+            withdrawal.setBankName("Test");
+            withdrawal.setBankAccountHolder("Test Recipient");
+            withdrawal.setBankAccountNumber("0123456789");
+            withdrawal.setAmount(BigDecimal.TEN);
+            withdrawal.setStatus(WithdrawalStatus.PROCESSING);
+            withdrawal.setWalletId(1L);
+            withdrawal.setIdempotencyKey(UUID.randomUUID().toString());
+            em.persist(withdrawal);
+            return withdrawal.getId();
+        });
+        try {
+            var winner = competeForClaim(() -> controller.claim(id));
+            authenticatePortalAdmin(winner.equals(sellerEmail) ? otherSellerEmail : sellerEmail);
+            var other = controller.getDetail(id).getBody().data();
+            assertThat(other.claimed()).isTrue();
+            assertThat(other.claimedByMe()).isFalse();
+            assertThat(other.bankAccountNumber()).isNull();
+            authenticatePortalAdmin(winner);
+            controller.claim(id);
+            assertThat(controller.getDetail(id).getBody().data().bankAccountNumber()).isEqualTo("0123456789");
+        } finally {
+            tx.executeWithoutResult(status -> em.remove(em.find(Withdrawal.class, id)));
+        }
+    }
+
+    private String competeForClaim(Runnable claim) throws Exception {
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var attempts = List.of(sellerEmail, otherSellerEmail).stream().map(admin ->
+                    pool.submit(() -> {
+                        start.await();
+                        try {
+                            authenticatePortalAdmin(admin);
+                            claim.run();
+                            return admin;
+                        } catch (AppException ex) {
+                            assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.DATA_CONFLICT);
+                            return (String) null;
+                        } finally {
+                            SecurityContextHolder.clearContext();
+                        }
+                    })).toList();
+            start.countDown();
+            var winners = new ArrayList<String>();
+            for (var attempt : attempts) {
+                var winner = attempt.get(20, TimeUnit.SECONDS);
+                if (winner != null) winners.add(winner);
+            }
+            assertThat(winners).hasSize(1);
+            return winners.get(0);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     @Test void confirmedBankOrderRefundRestoresStockAndOnlyTheShopVoucher() {
         var checkout = checkoutWithBothVouchers(PaymentMethod.ONLINE_BANKING);
         assertThat(checkout.storeVoucher().discountAmount()).isEqualByComparingTo("2");
@@ -498,6 +631,107 @@ class CheckoutPaymentIntegrationTest {
             assertWallet(sellerEmail, 30, 0, 0);
         } else {
             assertWallet(otherSellerEmail, 0, 0, 10);
+        }
+    }
+
+    private UUID claimedStorePayout() {
+        UUID orderId = completePaidOnlineOrder();
+        tx.executeWithoutResult(status -> {
+            var store = addStore(otherSellerId, productIds.get(0));
+            em.find(Order.class, orderId).setStoreId(store.getId());
+            var owner = em.find(User.class, otherSellerId);
+            owner.setBankName("Test bank");
+            owner.setBankAccountNumber("0012345678");
+        });
+        expireDisputeWindow(orderId);
+        fundsService.releaseIfDue(orderId, Instant.now());
+        fundsService.claimSettlement(orderId, buyerId);
+        return orderId;
+    }
+
+    @Test void invalidAccountPaysOnlyShopOwnerOnceAndNotifiesOwner(
+            @Autowired JdbcTemplate jdbc, @Autowired TransferEvidenceService evidence) throws Exception {
+        var id = claimedStorePayout();
+        var url = "/api/v1/admin/orders/" + id + "/settlement/invalid-account";
+        var admin = SecurityMockMvcRequestPostProcessors.user(buyerEmail)
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"), new SimpleGrantedAuthority("ADMIN_PORTAL_ACCESS"));
+        var body = """
+                {"reason":"  Recipient name mismatch  ","confirmedNotTransferred":true}
+                """;
+        mvc.perform(post(url).with(SecurityMockMvcRequestPostProcessors.user(sellerEmail))
+                .contentType("application/json").content(body)).andExpect(status().isForbidden());
+        for (var invalid : List.of(body.replace("true", "false"), body.replace("Recipient name mismatch", ""),
+                "{\"reason\":\"Invalid account\"}")) {
+            mvc.perform(post(url).with(admin).contentType("application/json").content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        assertWallet(otherSellerEmail, 0, 10, 0);
+        tx.executeWithoutResult(status -> em.find(User.class, otherSellerId).setBankAccountNumber("0098765432"));
+        mvc.perform(post(url).with(admin).contentType("application/json").content(body)).andExpect(status().isOk());
+        mvc.perform(post(url).with(admin).contentType("application/json").content(body)).andExpect(status().is4xxClientError());
+        assertThatThrownBy(() -> fundsService.completeBankTransfer(id, List.of(UUID.randomUUID()), null, buyerId))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_ESCROW_STATE);
+        authenticatePortalAdmin(buyerEmail);
+        assertThatThrownBy(() -> evidence.submitLater(new SubmitEvidenceRequest(
+                "ORDER_PAYOUT", id.toString(), null, List.of(UUID.randomUUID()))))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_ESCROW_STATE);
+        var funds = fundsRepository.findById(id).orElseThrow();
+        assertThat(funds.getState()).isEqualTo(OrderFunds.State.BANK_ACCOUNT_INVALID);
+        assertThat(funds.getInvalidBankReason()).isEqualTo("Recipient name mismatch");
+        assertThat(funds.getTransferClaim().getAdminId()).isEqualTo(buyerId);
+        assertThat(funds.getFallbackWalletOwnerId()).isEqualTo(otherSellerId);
+        assertThat(funds.getSettledAt()).isNotNull();
+        assertThat(funds.getTransferEvidenceFileId()).isNull();
+        assertThat(funds.getSettlementBankAccountNumber()).isEqualTo("0012345678");
+        assertThat(em.find(User.class, otherSellerId).getBankAccountNumber()).isEqualTo("0098765432");
+        assertWallet(otherSellerEmail, 0, 0, 10);
+        assertWallet(sellerEmail, 0, 0, 0);
+        assertThat(jdbc.queryForObject("""
+                select count(*) from wallet_transaction where reference_type='ORDER_PAYOUT' and reference_id=?
+                """, Integer.class, id.toString())).isOne();
+        assertThat(jdbc.queryForList("""
+                select user_id from notifications where reference_type='WALLET' and reference_id=?
+                and content like '%Recipient name mismatch%'
+                """, UUID.class, id.toString())).containsExactly(otherSellerId);
+    }
+
+    @Test void bankCompletionAndWalletFallbackAreMutuallyExclusive() throws Exception {
+        var id = claimedStorePayout();
+        var fileId = tx.execute(status -> {
+            var file = StoredFile.builder().ownerId(buyerId).objectKey("test/" + id).originalFilename("test.jpg")
+                    .contentType("image/jpeg").expectedFileSize(50L).actualFileSize(50L)
+                    .purpose(FilePurpose.TRANSFER_EVIDENCE).status(FileStatus.AVAILABLE).build();
+            em.persist(file);
+            return file.getId();
+        });
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var results = List.of(true, false).stream().map(bank -> pool.submit(() -> {
+                start.await();
+                try {
+                    authenticatePortalAdmin(buyerEmail);
+                    if (bank) fundsService.completeBankTransfer(id, List.of(fileId), "Transfer done", buyerId);
+                    else fundsService.settleInvalidAccount(id, buyerId, "Account not found", true);
+                    return true;
+                } catch (AppException ex) {
+                    assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_ESCROW_STATE);
+                    return false;
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            })).toList();
+            start.countDown();
+            boolean sent = results.get(0).get(30, TimeUnit.SECONDS);
+            assertThat(results.get(1).get(30, TimeUnit.SECONDS)).isNotEqualTo(sent);
+            var funds = fundsRepository.findById(id).orElseThrow();
+            assertThat(funds.getState()).isEqualTo(sent ? OrderFunds.State.BANK_TRANSFER_COMPLETED
+                    : OrderFunds.State.BANK_ACCOUNT_INVALID);
+            assertThat(funds.getTransferEvidenceFileId()).isEqualTo(sent ? fileId : null);
+            assertWallet(otherSellerEmail, 0, 0, sent ? 0 : 10);
+            assertWallet(sellerEmail, 0, 0, 0);
+        } finally {
+            pool.shutdownNow();
         }
     }
 

@@ -10,7 +10,8 @@ public record SettlementAccountRequest(
         @NotNull Boolean linked,
         @Size(max = 150) @Pattern(regexp = "[^\\p{Cntrl}]+") String bankName,
         @Pattern(regexp = "[0-9]{6,50}") String bankAccountNumber,
-        @NotBlank @BcryptPassword String currentPassword
+        @NotBlank @BcryptPassword String currentPassword,
+        boolean detailsConfirmed
 ) {
     @Override public String toString() {
         return "SettlementAccountRequest[linked=" + linked + "]";

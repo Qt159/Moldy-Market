@@ -20,7 +20,9 @@ public record AdminSettlementResponse(
         Instant returnDeadline,
         Instant settlementRequestedAt,
         Instant settledAt,
-        UUID evidenceFileId
+        UUID evidenceFileId,
+        boolean claimed,
+        boolean claimedByMe
 ) {
     public static AdminSettlementResponse from(
             OrderFunds funds,
@@ -28,6 +30,15 @@ public record AdminSettlementResponse(
             UUID sellerId,
             Instant returnDeadline
     ) {
+        return from(funds, orderCode, sellerId, returnDeadline, null);
+    }
+
+    public static AdminSettlementResponse from(OrderFunds funds, String orderCode, UUID sellerId,
+                                               Instant returnDeadline, UUID viewerId) {
+        var claim = funds.getTransferClaim();
+        boolean mine = funds.isPendingBankTransfer() && claim != null && claim.belongsTo(viewerId);
+        String account = funds.getSettlementBankAccountNumber();
+        if (!mine && account != null) account = "****" + (account.length() > 4 ? account.substring(account.length() - 4) : "");
         return new AdminSettlementResponse(
                 funds.getOrderId(),
                 orderCode,
@@ -36,12 +47,17 @@ public record AdminSettlementResponse(
                 funds.getBuyerPaidAmount(),
                 funds.getSellerPayoutAmount(),
                 funds.getSettlementBankName(),
-                funds.getSettlementBankAccountNumber(),
+                account,
                 funds.getSettlementBankAccountHolder(),
                 returnDeadline,
                 funds.getSettlementRequestedAt(),
                 funds.getSettledAt(),
-                funds.getTransferEvidenceFileId()
+                funds.getTransferEvidenceFileId(),
+                claim != null, mine
         );
+    }
+
+    @Override public String toString() {
+        return "AdminSettlementResponse[orderId=" + orderId + "]";
     }
 }

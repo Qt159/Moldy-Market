@@ -43,6 +43,9 @@ public class Withdrawal {
     @Column(name = "idempotency_key", nullable = false)
     String idempotencyKey;
 
+    @Embedded
+    TransferClaim transferClaim;
+
     @Version
     Long version;
 

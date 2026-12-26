@@ -64,6 +64,7 @@ public class OrderService {
     private static final Duration AUTO_COMPLETION_DELAY = Duration.ofHours(72);
 
     OrderRepository orderRepository;
+    SellerConfirmationPolicy confirmationPolicy;
     CurrentUser currentUser;
     OrderResponseAssembler orderResponses;
     CheckoutGroupRepository checkoutGroupRepository;
@@ -236,6 +237,7 @@ public class OrderService {
         OrderStatus oldStatus = order.getStatus();
         Instant now = Instant.now();
 
+        if (confirmationPolicy.expired(order, payment.getMethod(), now)) throw invalidState();
         order.setStatus(OrderStatus.CONFIRMED);
         order.setConfirmedAt(now);
         order.setUpdatedAt(now);
@@ -290,6 +292,7 @@ public class OrderService {
     public OrderResponse cancelOrderFromSeller(UUID storeId, UUID orderId, CancelOrderFromSellerRequest request) {
         UUID actorId = currentUser.findCurrentUser().getId();
         storeAccessGuard.requireStoreAccess(storeId, actorId, PermissionConstants.ORDER_PROCESS);
+        storeAccessGuard.requireStoreAccess(storeId, actorId, PermissionConstants.ORDER_CANCEL);
         var locked = lockOrder(orderId);
         var order = locked.order();
         var checkout = locked.checkout();
@@ -536,6 +539,42 @@ public class OrderService {
         if (!hasConfirmedPayment(locked)) throw invalidState();
         completeDeliveredOrder(order, order.getBuyerId());
         return orderResponses.toResponse(order);
+    }
+
+    @Transactional(readOnly = true)
+    public List<UUID> findExpiredConfirmations(Instant now) {
+        return orderRepository.findExpiredConfirmations(OrderStatus.PENDING_CONFIRMED, confirmationPolicy.cutoff(now));
+    }
+
+    @Transactional(timeout = 30)
+    public void expireSellerConfirmation(UUID orderId, Instant now) {
+        // Use the same checkout/payment locks as confirmation, cancellation and payment callbacks.
+        var locked = lockOrder(orderId);
+        var order = locked.order();
+        var payment = locked.payment();
+        var checkout = locked.checkout();
+        if (!confirmationPolicy.expired(order, payment.getMethod(), now)) return;
+
+        boolean cod = payment.getMethod() == PaymentMethod.COD;
+        if (cod) {
+            if (checkout.getStatus() != CheckoutGroupStatus.PAY_ON_DELIVERY
+                    || payment.getStatus() != PaymentStatus.PENDING) return;
+        } else {
+            // Verify the captured payment and the exact order amount before releasing inventory.
+            orderFundsService.refundUnconfirmedOrder(orderId, payment);
+        }
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setCancelledBy(CancelledBy.SYSTEM);
+        order.setCancelReasonCode(CancelReasonCode.OTHER);
+        order.setCancelReason("Seller confirmation deadline expired");
+        order.setCancelledAt(now);
+        order.setUpdatedAt(now);
+        if (cod) updateCodGroup(checkout, payment, now);
+        releaseCancelledItems(order, checkout, cod, false, now);
+        restoreCancelledVouchers(checkout, order);
+        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
+                orderId, order.getBuyerId(), order.getSellerId(), null,
+                OrderStatus.PENDING_CONFIRMED, OrderStatus.CANCELLED));
     }
 
     @Transactional(readOnly = true)

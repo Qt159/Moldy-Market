@@ -12,7 +12,7 @@ LEFT JOIN wallet_transaction t ON t.reference_type = 'ORDER_PAYOUT'
 LEFT JOIN wallet w ON w.id = t.wallet_id
 WHERE (o.store_id IS NOT NULL AND s.owner_id IS DISTINCT FROM o.seller_id)
    OR (t.id IS NOT NULL AND (w.user_id IS DISTINCT FROM COALESCE(s.owner_id, o.seller_id)
-       OR t.amount IS DISTINCT FROM f.seller_payout_amount OR f.state <> 'CAPTURED'))
-   OR (f.state = 'CAPTURED' AND f.seller_payout_amount > 0 AND t.id IS NULL)
+       OR t.amount IS DISTINCT FROM f.seller_payout_amount OR f.state NOT IN ('CAPTURED', 'BANK_ACCOUNT_INVALID')))
+   OR (f.state IN ('CAPTURED', 'BANK_ACCOUNT_INVALID') AND f.seller_payout_amount > 0 AND t.id IS NULL)
    OR (f.state = 'PENDING_BANK_TRANSFER' AND f.seller_payout_amount = 0)
 ORDER BY o.id, t.id;

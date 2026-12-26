@@ -2,6 +2,7 @@ package com.moldy.moldymarket.order.entity;
 
 import com.moldy.moldymarket.common.exception.AppException;
 import com.moldy.moldymarket.common.exception.ErrorCode;
+import com.moldy.moldymarket.wallet.entity.TransferClaim;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -20,6 +21,7 @@ public class OrderFunds {
         CAPTURED,
         PENDING_BANK_TRANSFER,
         BANK_TRANSFER_COMPLETED,
+        BANK_ACCOUNT_INVALID,
         REFUNDED }
 
     @Id
@@ -53,6 +55,20 @@ public class OrderFunds {
     private Instant settlementRequestedAt;
 
     private UUID transferEvidenceFileId;
+
+    @Column(name = "invalid_bank_reason", length = 255)
+    private String invalidBankReason;
+
+    @Column(name = "fallback_wallet_owner_id")
+    private UUID fallbackWalletOwnerId;
+
+    @Embedded
+    private TransferClaim transferClaim;
+
+    public void claimTransfer(UUID adminId) {
+        if (!isPendingBankTransfer()) throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        transferClaim = TransferClaim.acquire(transferClaim, adminId);
+    }
 
     @PrePersist
     void onCreate(){
@@ -106,6 +122,22 @@ public class OrderFunds {
         this.settlementBankAccountHolder = accountHolderName.trim();
         this.settlementRequestedAt = requestedAt;
         this.state = State.PENDING_BANK_TRANSFER;
+    }
+
+    public void settleInvalidBankAccount(UUID adminId, UUID ownerId, String reason,
+                                         boolean confirmedNotTransferred, Instant now) {
+        if (!isPendingBankTransfer() || transferEvidenceFileId != null || settledAt != null) {
+            throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
+        }
+        TransferClaim.requireOwner(transferClaim, adminId);
+        if (!confirmedNotTransferred || ownerId == null || reason == null || reason.strip().length() < 5
+                || reason.strip().length() > 255 || now == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        invalidBankReason = reason.strip();
+        fallbackWalletOwnerId = ownerId;
+        settledAt = now;
+        state = State.BANK_ACCOUNT_INVALID;
     }
 
     public void completeBankTransfer(UUID evidenceId, Instant now) {

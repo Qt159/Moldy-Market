@@ -51,6 +51,7 @@ class OrderLifecycleTest {
     @Mock AdminAuditService audit;
     @Mock OrderFundsService orderFundsService;
     @Mock com.moldy.moldymarket.voucher.service.VoucherService voucherService;
+    @Spy SellerConfirmationPolicy policy = new SellerConfirmationPolicy(24);
     @InjectMocks OrderService service;
     UUID checkoutId=UUID.randomUUID(), orderId=UUID.randomUUID(), buyerId=UUID.randomUUID(),
             productId=UUID.randomUUID(), ownerId=UUID.randomUUID(), storeId=UUID.randomUUID();
@@ -85,6 +86,38 @@ class OrderLifecycleTest {
         lenient().when(payments.findByCheckoutGroupIdForUpdate(checkoutId)).thenReturn(Optional.of(payment));
         lenient().when(products.findByIdForUpdate(productId)).thenReturn(Optional.of(product));
     }
+    @Test void deadlineReleasesOnlyOverdueCodOnceAndRejectsLateConfirmation() {
+        var start = Instant.now().minusSeconds(86401);
+        order.setCreatedAt(start);
+        user.setId(ownerId);
+        when(storeAccess.hasStorePermission(storeId, ownerId, PermissionConstants.ORDER_PROCESS)).thenReturn(true);
+        service.expireSellerConfirmation(orderId, start.plusSeconds(86399));
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
+        assertThatThrownBy(() -> service.confirmOrder(orderId)).isInstanceOf(AppException.class);
+        service.expireSellerConfirmation(orderId, start.plusSeconds(86400));
+        service.expireSellerConfirmation(orderId, start.plusSeconds(86401));
+        assertThat(order.getCancelledBy()).isEqualTo(CancelledBy.SYSTEM);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(checkout.getTotalAmount()).isZero();
+        verify(applicationEventPublisher).publishEvent(any(OrderStatusChangedEvent.class));
+        verifyNoInteractions(orderFundsService);
+    }
+
+    @Test void timeoutNeverCancelsUnpaidQrOrAlreadyConfirmedOrder() {
+        var now = Instant.now();
+        order.setCreatedAt(now.minusSeconds(200000));
+        payment.setMethod(PaymentMethod.ONLINE_BANKING);
+        service.expireSellerConfirmation(orderId, now);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
+        order.setPaidAt(now.minusSeconds(10));
+        service.expireSellerConfirmation(orderId, now);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_CONFIRMED);
+        order.setStatus(OrderStatus.CONFIRMED);
+        service.expireSellerConfirmation(orderId, now.plusSeconds(90000));
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+        verifyNoInteractions(orderFundsService, applicationEventPublisher);
+    }
+
     @Test void storeOwnerCanConfirmAListingPostedByStaff() {
         user.setId(ownerId);
         when(storeAccess.hasStorePermission(storeId, ownerId, PermissionConstants.ORDER_PROCESS)).thenReturn(true);

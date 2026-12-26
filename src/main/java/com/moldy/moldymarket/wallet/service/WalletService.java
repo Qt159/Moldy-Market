@@ -185,14 +185,14 @@ public class WalletService {
     }
 
     @Transactional
-    public void creditSellerPayout(UUID sellerId, UUID orderId, String orderCode, BigDecimal amount) {
+    public boolean creditSellerPayout(UUID sellerId, UUID orderId, String orderCode, BigDecimal amount) {
         if (sellerId == null || amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
-            return;
+            return false;
         }
         String idempotencyKey = "order-payout:" + orderId;
 
         if (walletTransactionRepository.existsByIdempotencyKey(idempotencyKey)) {
-            return;
+            return false;
         }
 
         getOrCreateWallet(sellerId);
@@ -213,6 +213,7 @@ public class WalletService {
                 "Seller payout for order " + label
         );
         walletTransactionRepository.save(tx);
+        return true;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
