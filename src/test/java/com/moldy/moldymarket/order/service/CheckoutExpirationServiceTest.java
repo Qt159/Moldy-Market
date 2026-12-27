@@ -39,6 +39,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class CheckoutExpirationServiceTest {
+    @Mock org.springframework.context.ApplicationEventPublisher events;
     @Mock CheckoutGroupRepository checkoutGroupRepository;
     @Mock PaymentRepository paymentRepository;
     @Mock ProductRepository productRepository;

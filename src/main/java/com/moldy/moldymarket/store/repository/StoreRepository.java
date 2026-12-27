@@ -19,6 +19,10 @@ public interface StoreRepository extends JpaRepository<Store, UUID>, JpaSpecific
     Optional<Store> findByOwnerId(UUID ownerId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Store s where s.ownerId = :ownerId")
+    Optional<Store> findByOwnerIdForUpdate(@Param("ownerId") UUID ownerId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM Store s WHERE s.id = :id")
     Optional<Store> findByIdForUpdate(@Param("id") UUID id);
 

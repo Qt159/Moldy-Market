@@ -22,7 +22,10 @@ public class OrderFunds {
         PENDING_BANK_TRANSFER,
         BANK_TRANSFER_COMPLETED,
         BANK_ACCOUNT_INVALID,
-        REFUNDED }
+        REFUNDED,
+        // Historical collection verified, but settlement has not been reconciled.
+        // Neither a payable hold nor a pending bank transfer.
+        RECONCILIATION_REQUIRED }
 
     @Id
     @Column(name = "order_id")
@@ -61,6 +64,9 @@ public class OrderFunds {
 
     @Column(name = "fallback_wallet_owner_id")
     private UUID fallbackWalletOwnerId;
+
+    @Column(name = "reconciled_owner_id", insertable = false, updatable = false)
+    private UUID reconciledOwnerId;
 
     @Embedded
     private TransferClaim transferClaim;

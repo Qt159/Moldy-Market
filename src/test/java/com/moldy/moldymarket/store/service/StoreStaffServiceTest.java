@@ -100,9 +100,9 @@ class StoreStaffServiceTest {
         Authentication auth = mockAuth(ownerId);
         AddStaffRequest request = new AddStaffRequest("staff@example.com", Set.of(PermissionConstants.PRODUCT_CREATE));
 
-        when(storeRepository.findByOwnerId(ownerId)).thenReturn(Optional.of(store));
+        when(storeRepository.findByOwnerIdForUpdate(ownerId)).thenReturn(Optional.of(store));
         when(storeStaffRepository.countByStoreId(storeId)).thenReturn(2L);
-        when(userRepository.findByEmailIgnoreCase("staff@example.com")).thenReturn(Optional.of(staffUser));
+        when(userRepository.findByEmailForUpdate("staff@example.com")).thenReturn(Optional.of(staffUser));
         when(storeRepository.existsByOwnerId(staffUserId)).thenReturn(false);
         when(userRoleRepository.existsByUserIdAndRole_Name(staffUserId, RoleConstants.ADMIN)).thenReturn(false);
         when(userRoleRepository.existsByUserIdAndRole_Name(staffUserId, RoleConstants.APPRAISER)).thenReturn(false);
@@ -133,7 +133,7 @@ class StoreStaffServiceTest {
         Authentication auth = mockAuth(ownerId);
         AddStaffRequest request = new AddStaffRequest("staff@example.com", Set.of());
 
-        when(storeRepository.findByOwnerId(ownerId)).thenReturn(Optional.of(store));
+        when(storeRepository.findByOwnerIdForUpdate(ownerId)).thenReturn(Optional.of(store));
         when(storeStaffRepository.countByStoreId(storeId)).thenReturn(10L);
 
         // Act & Assert
@@ -154,9 +154,9 @@ class StoreStaffServiceTest {
         ownerUser.setEmail("owner@example.com");
 
         AddStaffRequest request = new AddStaffRequest("owner@example.com", Set.of());
-        when(storeRepository.findByOwnerId(ownerId)).thenReturn(Optional.of(store));
+        when(storeRepository.findByOwnerIdForUpdate(ownerId)).thenReturn(Optional.of(store));
         when(storeStaffRepository.countByStoreId(storeId)).thenReturn(1L);
-        when(userRepository.findByEmailIgnoreCase("owner@example.com")).thenReturn(Optional.of(ownerUser));
+        when(userRepository.findByEmailForUpdate("owner@example.com")).thenReturn(Optional.of(ownerUser));
 
         // Act & Assert
         assertThatThrownBy(() -> storeStaffService.addStaff(auth, request))
@@ -171,9 +171,9 @@ class StoreStaffServiceTest {
         Authentication auth = mockAuth(ownerId);
         AddStaffRequest request = new AddStaffRequest("staff@example.com", Set.of());
 
-        when(storeRepository.findByOwnerId(ownerId)).thenReturn(Optional.of(store));
+        when(storeRepository.findByOwnerIdForUpdate(ownerId)).thenReturn(Optional.of(store));
         when(storeStaffRepository.countByStoreId(storeId)).thenReturn(1L);
-        when(userRepository.findByEmailIgnoreCase("staff@example.com")).thenReturn(Optional.of(staffUser));
+        when(userRepository.findByEmailForUpdate("staff@example.com")).thenReturn(Optional.of(staffUser));
         when(storeRepository.existsByOwnerId(staffUserId)).thenReturn(true);
 
         // Act & Assert
@@ -190,9 +190,9 @@ class StoreStaffServiceTest {
         staffUser.setStatus(UserStatus.LOCKED);
 
         AddStaffRequest request = new AddStaffRequest("staff@example.com", Set.of());
-        when(storeRepository.findByOwnerId(ownerId)).thenReturn(Optional.of(store));
+        when(storeRepository.findByOwnerIdForUpdate(ownerId)).thenReturn(Optional.of(store));
         when(storeStaffRepository.countByStoreId(storeId)).thenReturn(1L);
-        when(userRepository.findByEmailIgnoreCase("staff@example.com")).thenReturn(Optional.of(staffUser));
+        when(userRepository.findByEmailForUpdate("staff@example.com")).thenReturn(Optional.of(staffUser));
         when(storeRepository.existsByOwnerId(staffUserId)).thenReturn(false);
 
         // Act & Assert
@@ -208,9 +208,9 @@ class StoreStaffServiceTest {
         Authentication auth = mockAuth(ownerId);
         AddStaffRequest request = new AddStaffRequest("staff@example.com", Set.of());
 
-        when(storeRepository.findByOwnerId(ownerId)).thenReturn(Optional.of(store));
+        when(storeRepository.findByOwnerIdForUpdate(ownerId)).thenReturn(Optional.of(store));
         when(storeStaffRepository.countByStoreId(storeId)).thenReturn(1L);
-        when(userRepository.findByEmailIgnoreCase("staff@example.com")).thenReturn(Optional.of(staffUser));
+        when(userRepository.findByEmailForUpdate("staff@example.com")).thenReturn(Optional.of(staffUser));
         when(storeRepository.existsByOwnerId(staffUserId)).thenReturn(false);
         when(userRoleRepository.existsByUserIdAndRole_Name(staffUserId, RoleConstants.ADMIN)).thenReturn(true);
 
@@ -227,9 +227,9 @@ class StoreStaffServiceTest {
         Authentication auth = mockAuth(ownerId);
         AddStaffRequest request = new AddStaffRequest("staff@example.com", Set.of("SUPER_ADMIN_PERMISSION"));
 
-        when(storeRepository.findByOwnerId(ownerId)).thenReturn(Optional.of(store));
+        when(storeRepository.findByOwnerIdForUpdate(ownerId)).thenReturn(Optional.of(store));
         when(storeStaffRepository.countByStoreId(storeId)).thenReturn(1L);
-        when(userRepository.findByEmailIgnoreCase("staff@example.com")).thenReturn(Optional.of(staffUser));
+        when(userRepository.findByEmailForUpdate("staff@example.com")).thenReturn(Optional.of(staffUser));
         when(storeRepository.existsByOwnerId(staffUserId)).thenReturn(false);
         when(userRoleRepository.existsByUserIdAndRole_Name(staffUserId, RoleConstants.ADMIN)).thenReturn(false);
         when(userRoleRepository.existsByUserIdAndRole_Name(staffUserId, RoleConstants.APPRAISER)).thenReturn(false);

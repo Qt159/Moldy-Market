@@ -17,6 +17,7 @@ import com.moldy.moldymarket.store.entity.Store;
 import com.moldy.moldymarket.store.entity.StoreStatus;
 import com.moldy.moldymarket.store.mapper.StoreMapper;
 import com.moldy.moldymarket.store.repository.StoreRepository;
+import com.moldy.moldymarket.store.repository.StoreStaffRepository;
 import com.moldy.moldymarket.store.repository.StoreSpecifications;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.entity.UserStatus;
@@ -47,6 +48,7 @@ public class StoreService {
     private static final Sort DEFAULT_SORT = Sort.by(Sort.Direction.DESC, "createdAt");
 
     private final StoreRepository storeRepository;
+    private final StoreStaffRepository storeStaffRepository;
     private final StoreMapper storeMapper;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -57,6 +59,12 @@ public class StoreService {
     public StoreResponse registerStore(Authentication authentication, CreateStoreRequest request) {
         UUID userId = extractUserId(authentication);
 
+        // Serialize registration and staff invitations for the same account.
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        if (storeStaffRepository.findByUserId(userId).isPresent()) {
+            throw new AppException(ErrorCode.STAFF_ALREADY_EMPLOYED);
+        }
         if (storeRepository.existsByOwnerId(userId)) {
             throw new AppException(ErrorCode.STORE_ALREADY_EXISTS);
         }
@@ -67,9 +75,6 @@ public class StoreService {
         Store savedStore = storeRepository.save(store);
 
         // Cấp role OWNER và gắn kèm storeId cho user
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
-
         Role ownerRole = roleRepository.findByName(RoleConstants.OWNER)
                 .orElseThrow(() -> new IllegalStateException("OWNER role not found after seeding"));
 

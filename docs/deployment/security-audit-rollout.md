@@ -20,10 +20,45 @@ Thứ tự áp dụng các script cho bản settlement trong [`deploy/sql/`](../
 10. [Cập nhật ràng buộc trạng thái đối soát và thao tác Admin](../../deploy/sql/20261225-settlement-audit-actions.sql)
 11. [Bổ sung người nhận xử lý và thời điểm nhận lệnh chuyển](../../deploy/sql/20261226-transfer-claims.sql)
 12. [Quyết toán vào ví khi tài khoản ngân hàng không hợp lệ](../../deploy/sql/20261226-invalid-settlement-account.sql)
+13. [Bảng và chỉ mục hàng đợi thông báo](../../deploy/sql/notification_outbox.sql)
+14. [Ràng buộc sổ tiền và đối soát đơn COD cũ](../../deploy/sql/20261227-order-funds-reconciliation.sql)
 
 Kiểm tra các checkout đang mở khi chuyển phiên bản. Script `20261206-voucher-redemptions.sql` backfill tối đa một lượt mỗi voucher và mỗi người mua, ưu tiên checkout đã `PAID` (`status = 1`). Nếu từng có nhiều checkout dùng cùng voucher trước khi vá, đối soát riêng.
 
+### K12 · Sổ tiền của đơn cũ
+
+1. Dừng các tiến trình ghi và tác vụ giải ngân. Tạo bản sao, kiểm tra khả năng phục hồi và thử migration trên bản sao trước. Dùng bộ script cùng phiên bản với backend. Bước 5 và 12 của phiên bản này chấp nhận trạng thái mới khi chạy lại. Nếu đã chạy đủ bước 1–13 thì chỉ cần chạy bước 14. Không khởi động lại backend cũ sau khi đã ghi trạng thái mới.
+2. Chạy [truy vấn đối soát đơn đã thu tiền](../../deploy/audit/paid-orders-without-funds.sql) trước và sau bước 14. Dùng `psql -X -v ON_ERROR_STOP=1` khi chạy script. Bước 14 cần các bảng của bản settlement, gồm cả `transfer_evidence`. Nếu thiếu bảng, khóa quá 5 giây, dòng mồ côi hoặc số tiền bất hợp lệ, dừng để đối chiếu dữ liệu. Giao dịch của bước 14 sẽ hoàn tác khi lỗi. Không xóa dòng hoặc tự điều chỉnh số tiền để vượt qua kiểm tra.
+3. Bước 14 chỉ thêm bản ghi còn thiếu cho checkout COD một đơn đã thu tiền có người mua, số tiền và thời điểm khớp, không có escrow cũ. Đơn hoàn tiền (mã 8) chỉ được ghi `REFUNDED` khi có quyết định duyệt và đúng một giao dịch hoàn ví phù hợp. Nếu giao dịch cũ thiếu giờ ghi nhận, dùng giờ duyệt khiếu nại. Không tạo thêm giao dịch ví.
+4. Phân loại từng dòng còn trong báo cáo. `MISSING` nghĩa là chưa đủ điều kiện dựng lại sổ tiền. `RECONCILIATION_REQUIRED` nghĩa là đã xác minh thu tiền nhưng chưa đủ bằng chứng kết luận khoản chi. Cả hai đều nằm ngoài luồng giải ngân tự động. Không cộng khoản đang đối soát vào tiền giữ hoặc chờ chuyển khoản.
+5. Với đơn hoàn tất (mã 4), đối chiếu chủ shop tại thời điểm bán, lịch sử ví, escrow cũ, khiếu nại, chứng từ và sao kê ngân hàng. Lưu kết quả theo mã đơn và người xác minh. Thiếu giao dịch ví chưa đủ để kết luận chưa chuyển tiền. Không chuyển trạng thái hàng loạt hoặc tự chi lại. Khi có bằng chứng mới phải xử lý riêng theo từng đơn, vì chạy lại bước 14 không ghi đè sổ đã có.
+6. Đối chiếu số dư và giao dịch ví, số lượt voucher, số dòng chờ đối soát và `ddl-auto: validate` trước khi mở ghi. Khi cần phục hồi, dừng ghi và khôi phục bản sao đã kiểm tra cùng phiên bản ứng dụng tương ứng.
+
+#### Khi xác minh một đơn COD của shop chưa được chi
+
+Chỉ thực hiện trên đúng DB và đúng đơn đã đối chiếu. Dừng tiến trình ghi. Người phụ trách cần kiểm tra độc lập mã đơn, UUID đơn, UUID chủ shop, số tiền, xác nhận chưa chuyển và mã hồ sơ đối soát. Không dùng dữ liệu của môi trường thử để duyệt lệnh ở môi trường khác.
+
+Trong cùng phiên `psql` từ thư mục gốc backend, nạp [hàm xác nhận tạm](../../deploy/operations/confirm-unpaid-cod.sql) và truyền các biến đã đối chiếu. Nạp tệp chỉ tạo hàm trong phiên hiện tại. Việc gọi hàm và commit cho phép tác vụ giải ngân xử lý đơn khi khởi động lại.
+
+```sql
+\set ON_ERROR_STOP on
+\i deploy/operations/confirm-unpaid-cod.sql
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SELECT pg_temp.confirm_unpaid_cod(
+    :'order_id'::uuid, :'order_code', :'owner_id'::uuid,
+    :'amount'::numeric, :'review_reference', :'confirmed_not_paid'::boolean
+);
+COMMIT;
+```
+
+Hàm chỉ nhận xác nhận chưa chi rõ ràng cho một đơn hoàn tất đã hết hạn trả hàng. Điều kiện gồm đúng chủ shop, thanh toán COD khớp và không có giao dịch chi, hoàn, chứng từ, escrow hoặc khiếu nại chưa giải quyết. Hàm lưu chủ shop, mã hồ sơ, thời điểm và tài khoản DB rồi chuyển sổ tiền sang `HELD`. Hãy dùng tài khoản DB định danh được người thao tác. Gọi lại sẽ bị từ chối.
+
+Sau khi bật lại tác vụ giải ngân, kiểm tra đúng một giao dịch ví của chủ shop nếu chưa liên kết ngân hàng. Nếu đã liên kết, kiểm tra lệnh `PENDING_BANK_TRANSFER` và xử lý theo quy trình nộp minh chứng. Nếu chủ shop thay đổi, dừng để đối soát lại. Với đơn đã chuyển tiền hoặc chưa đủ chứng cứ, không gọi hàm này.
+
 ### Nâng cấp từ bản trước
+
+- Kiểm tra riêng `voucher_redemptions` và `notification_outbox` sau bước 7 và 13. Hibernate `validate` không kiểm tra các bảng chỉ được truy cập bằng SQL trực tiếp.
 
 - Chạy lại bước 5 nếu bảng `order_funds` còn dùng cấu trúc ba trạng thái. Kiểm tra bảng `checkout_vouchers` của tính năng voucher nhiều shop đã tồn tại rồi chạy lại bước 7 để thay ràng buộc duy nhất trên `checkout_id`. Bước 10 cập nhật hai ràng buộc CHECK mặc định do Hibernate tạo trên PostgreSQL.
 - Dùng [truy vấn đối soát chỉ đọc](../../deploy/audit/settlement-recipients.sql) để tìm các đơn có người bán khác chủ shop, giao dịch ví thiếu hoặc lệch và khoản 0 đồng đang chờ chuyển. Xác minh chủ shop tại thời điểm chi tiền trước khi xử lý từng dòng. Truy vấn không thay đổi số dư.

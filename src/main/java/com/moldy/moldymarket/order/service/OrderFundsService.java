@@ -87,7 +87,7 @@ public class OrderFundsService {
             return;
         }
 
-        User seller = userRepository.findById(payoutRecipientId(order))
+        User seller = userRepository.findById(verifiedRecipient(order, funds))
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
         Instant now = Instant.now();
         if (hasBankAccount(seller)) {
@@ -107,8 +107,11 @@ public class OrderFundsService {
             return;
         }
         funds.capture(now);
-        walletService.creditSellerPayout(
+        boolean credited = walletService.creditSellerPayout(
                 seller.getId(), orderId, order.getOrderCode(), funds.getSellerPayoutAmount());
+        if (!credited && funds.getReconciledOwnerId() != null) {
+            throw new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        }
 
         fundsRepository.save(funds);
         log.info(
@@ -140,6 +143,7 @@ public class OrderFundsService {
         var ownerId = storeRepository.findByIdForUpdate(order.getStoreId())
                 .map(Store::getOwnerId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED));
+        requireReconciledOwner(funds, ownerId);
         funds.settleInvalidBankAccount(adminId, ownerId, reason, confirmedNotTransferred, Instant.now());
         if (!walletService.creditSellerPayout(ownerId, orderId, order.getOrderCode(), funds.getSellerPayoutAmount())) {
             // A pending transfer with an existing wallet entry must be reconciled before closing it.
@@ -177,7 +181,7 @@ public class OrderFundsService {
             throw new AppException(ErrorCode.INVALID_ESCROW_STATE);
         }
         TransferClaim.requireOwner(funds.getTransferClaim(), adminId);
-        UUID recipientId = payoutRecipientId(order);
+        UUID recipientId = verifiedRecipient(order, funds);
 
         // 4. Validate and link every evidence file.
         fileStorageService.validateAndLinkFiles(
@@ -471,6 +475,22 @@ public class OrderFundsService {
             );
         }
     }
+    private UUID verifiedRecipient(Order order, OrderFunds funds) {
+        if (funds.getReconciledOwnerId() == null) return payoutRecipientId(order);
+        if (order.getStoreId() == null) throw new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        UUID ownerId = storeRepository.findByIdForUpdate(order.getStoreId())
+                .map(Store::getOwnerId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED));
+        requireReconciledOwner(funds, ownerId);
+        return ownerId;
+    }
+
+    private void requireReconciledOwner(OrderFunds funds, UUID ownerId) {
+        if (funds.getReconciledOwnerId() != null && !funds.getReconciledOwnerId().equals(ownerId)) {
+            throw new AppException(ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        }
+    }
+
     private UUID payoutRecipientId(Order order) {
         if (order.getStoreId() == null) return order.getSellerId();
         return storeRepository.findById(order.getStoreId())

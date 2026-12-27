@@ -206,12 +206,12 @@ class DisputeServiceTest {
 
         var expectedSummary = new com.moldy.moldymarket.dispute.dto.response.DisputeSummaryResponse(
                 disputeId, orderId, "ORD-DSP01", "Camera", "https://img.test/cam.jpg",
-                BigDecimal.valueOf(100000), DisputeReason.DAMAGED, DisputeStatus.OPEN, null, Instant.now());
+                BigDecimal.valueOf(100000), null, DisputeReason.DAMAGED, DisputeStatus.OPEN, null, Instant.now());
 
         when(currentUser.findCurrentUser()).thenReturn(buyer);
         when(disputeRepository.findAllDisputeByBuyerId(buyerId)).thenReturn(List.of(dispute));
         when(orderRepository.findAllByIdInWithItems(List.of(orderId))).thenReturn(List.of(completedOrder));
-        when(disputeMapper.toDisputeSummaryResponse(dispute, completedOrder)).thenReturn(expectedSummary);
+        when(disputeMapper.toDisputeSummaryResponse(dispute, completedOrder, null)).thenReturn(expectedSummary);
 
         var result = disputeService.getAllMyDispute();
 

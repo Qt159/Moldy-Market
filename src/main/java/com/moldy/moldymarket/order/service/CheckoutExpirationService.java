@@ -18,6 +18,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -27,6 +29,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CheckoutExpirationService {
 
+    private final ApplicationEventPublisher events;
     private final CheckoutGroupRepository checkoutGroupRepository;
     private final PaymentRepository paymentRepository;
     private final ProductRepository productRepository;
@@ -82,9 +85,12 @@ public class CheckoutExpirationService {
         payment.setUpdatedAt(now);
 
         for (var order : checkout.getOrders()) {
+            OrderStatus previous = order.getStatus();
             order.setStatus(OrderStatus.EXPIRED);
             order.setExpiredAt(now);
             order.setUpdatedAt(now);
+            events.publishEvent(new OrderStatusChangedEvent(order.getId(), order.getBuyerId(),
+                    order.getSellerId(), null, previous, OrderStatus.EXPIRED, "Payment deadline expired"));
         }
 
         checkout.markExpired();

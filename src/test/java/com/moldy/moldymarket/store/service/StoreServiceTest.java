@@ -16,6 +16,8 @@ import com.moldy.moldymarket.store.entity.Store;
 import com.moldy.moldymarket.store.entity.StoreStatus;
 import com.moldy.moldymarket.store.mapper.StoreMapper;
 import com.moldy.moldymarket.store.repository.StoreRepository;
+import com.moldy.moldymarket.store.repository.StoreStaffRepository;
+import com.moldy.moldymarket.store.entity.StoreStaff;
 import com.moldy.moldymarket.user.entity.User;
 import com.moldy.moldymarket.user.repository.UserRepository;
 import com.moldy.moldymarket.userrole.entity.UserRole;
@@ -61,6 +63,9 @@ class StoreServiceTest {
     private StoreRepository storeRepository;
 
     @Mock
+    private StoreStaffRepository storeStaffRepository;
+
+    @Mock
     private StoreMapper storeMapper;
 
     @Mock
@@ -71,6 +76,17 @@ class StoreServiceTest {
 
     @Mock
     private UserRoleRepository userRoleRepository;
+
+    @Test
+    void staffCannotRegisterAnotherStore() {
+        var auth = mockAuth(ownerId);
+        var owner = new User();
+        when(userRepository.findByIdForUpdate(ownerId)).thenReturn(Optional.of(owner));
+        when(storeStaffRepository.findByUserId(ownerId)).thenReturn(Optional.of(mock(StoreStaff.class)));
+        assertThatThrownBy(() -> storeService.registerStore(auth, new CreateStoreRequest("New shop", "desc", "addr")))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.STAFF_ALREADY_EMPLOYED);
+        verify(storeRepository, never()).save(any());
+    }
 
     @InjectMocks
     private StoreService storeService;
@@ -120,7 +136,7 @@ class StoreServiceTest {
 
         User owner = new User();
         owner.setId(ownerId);
-        when(userRepository.findById(ownerId)).thenReturn(Optional.of(owner));
+        when(userRepository.findByIdForUpdate(ownerId)).thenReturn(Optional.of(owner));
 
         Role ownerRole = new Role(RoleConstants.OWNER);
         when(roleRepository.findByName(RoleConstants.OWNER)).thenReturn(Optional.of(ownerRole));
@@ -143,6 +159,7 @@ class StoreServiceTest {
         // Arrange
         Authentication auth = mockAuth(ownerId);
         CreateStoreRequest request = new CreateStoreRequest("Another Store", "desc", "addr");
+        when(userRepository.findByIdForUpdate(ownerId)).thenReturn(Optional.of(new User()));
         when(storeRepository.existsByOwnerId(ownerId)).thenReturn(true);
 
         // Act & Assert
