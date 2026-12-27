@@ -30,10 +30,11 @@ ALTER TABLE order_funds
 
 ALTER TABLE order_funds
     ADD CONSTRAINT order_funds_state_check CHECK (
-        state IN ('HELD', 'CAPTURED', 'REFUNDED', 'PENDING_BANK_TRANSFER', 'BANK_TRANSFER_COMPLETED', 'BANK_ACCOUNT_INVALID')
+        state IN ('HELD', 'CAPTURED', 'REFUNDED', 'PENDING_BANK_TRANSFER', 'BANK_TRANSFER_COMPLETED',
+                  'BANK_ACCOUNT_INVALID', 'RECONCILIATION_REQUIRED')
     ),
     ADD CONSTRAINT order_funds_settlement_check CHECK (
-        (state IN ('HELD', 'PENDING_BANK_TRANSFER')) = (settled_at IS NULL)
+        (state IN ('HELD', 'PENDING_BANK_TRANSFER', 'RECONCILIATION_REQUIRED')) = (settled_at IS NULL)
     ),
     ADD CONSTRAINT order_funds_bank_transfer_check CHECK (
         state NOT IN ('PENDING_BANK_TRANSFER', 'BANK_TRANSFER_COMPLETED') OR (

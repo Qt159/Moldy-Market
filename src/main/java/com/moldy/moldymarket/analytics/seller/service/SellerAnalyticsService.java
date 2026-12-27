@@ -5,6 +5,8 @@ import com.moldy.moldymarket.analytics.seller.dto.RevenueChartResponse;
 import com.moldy.moldymarket.analytics.seller.dto.SellerOverviewResponse;
 import com.moldy.moldymarket.analytics.seller.dto.TopProductResponse;
 import com.moldy.moldymarket.analytics.seller.repository.SellerAnalyticsRepository;
+import com.moldy.moldymarket.common.exception.AppException;
+import com.moldy.moldymarket.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,7 +48,7 @@ public class SellerAnalyticsService {
             from = to.minusDays(29);}
 
         if (from.isAfter(to)) {
-            throw new IllegalArgumentException("From date must not be after to date");
+            throw new AppException(ErrorCode.INVALID_REQUEST, "From date must not be after to date");
         }
 
         Instant fromDate = from.atStartOfDay(ZONE_ID).toInstant();
@@ -74,7 +76,7 @@ public class SellerAnalyticsService {
                 : limit;
 
         if (resultLimit < 1 || resultLimit > MAX_TOP_LIMIT) {
-            throw new IllegalArgumentException(
+            throw new AppException(ErrorCode.INVALID_REQUEST,
                     "Limit must be between 1 and 20");
         }
 

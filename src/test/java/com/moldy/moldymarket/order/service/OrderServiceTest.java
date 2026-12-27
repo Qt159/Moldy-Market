@@ -122,16 +122,14 @@ class OrderServiceTest {
     }
 
     @Test
-    @DisplayName("should throw ORDER_LIST_NOT_FOUND when current buyer has no orders")
-    void should_throwOrderListNotFound_when_buyerHasNoOrders() {
+    @DisplayName("An authenticated buyer with no orders gets an empty list")
+    void emptyBuyerOrderList() {
         // Arrange
         when(currentUser.findCurrentUser()).thenReturn(buyer);
         when(orderRepository.findAllByBuyerIdOrderByCreatedAtDesc(buyerId)).thenReturn(Collections.emptyList());
 
         // Act & Assert
-        assertThatThrownBy(() -> orderService.getAllOrderByBuyerId())
-                .isInstanceOf(AppException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ORDER_LIST_NOT_FOUND);
+        assertThat(orderService.getAllOrderByBuyerId()).isEmpty();
     }
 
     @Test

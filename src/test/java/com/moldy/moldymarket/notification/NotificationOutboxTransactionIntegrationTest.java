@@ -49,7 +49,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         NotificationOutboxTransactionIntegrationTest.TransactionFixture.class})
 class NotificationOutboxTransactionIntegrationTest {
     @Container
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16");
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16")
+            .withCopyFileToContainer(
+                    org.testcontainers.utility.MountableFile.forHostPath("deploy/sql/notification_outbox.sql"),
+                    "/docker-entrypoint-initdb.d/001-notification-outbox.sql");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry properties) {
@@ -66,29 +69,8 @@ class NotificationOutboxTransactionIntegrationTest {
     @Autowired TransactionFixture fixtures;
 
     @BeforeEach
-    void createOutboxTable() {
-        jdbc.execute("DROP TABLE IF EXISTS notification_outbox");
-        jdbc.execute("""
-                CREATE TABLE notification_outbox (
-                    id uuid PRIMARY KEY,
-                    event_id varchar(36) NOT NULL UNIQUE,
-                    notification_id varchar(36) NOT NULL,
-                    aggregate_type varchar(80) NOT NULL,
-                    aggregate_id varchar(160) NOT NULL,
-                    event_type varchar(160) NOT NULL,
-                    payload jsonb NOT NULL,
-                    status varchar(20) NOT NULL DEFAULT 'PENDING'
-                        CHECK (status IN ('PENDING', 'PROCESSING', 'PUBLISHED', 'FAILED')),
-                    retry_count integer NOT NULL DEFAULT 0,
-                    next_attempt_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    locked_until timestamptz,
-                    lock_token uuid,
-                    last_error varchar(1000),
-                    published_at timestamptz,
-                    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-                """);
+    void clearOutbox() {
+        jdbc.update("DELETE FROM notification_outbox");
         jdbc.update("DELETE FROM notifications");
     }
 

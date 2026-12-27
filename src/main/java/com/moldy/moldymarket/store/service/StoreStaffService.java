@@ -61,14 +61,16 @@ public class StoreStaffService {
     // ─── 1. Thêm nhân viên vào shop ───────────────────────────────────────────
     @Transactional
     public StaffResponse addStaff(Authentication authentication, AddStaffRequest request) {
-        Store store = getOwnedStore(authentication);
+        // The capacity check and insert must hold the same shop lock.
+        Store store = requireActive(storeRepository.findByOwnerIdForUpdate(extractUserId(authentication))
+                .orElseThrow(() -> new AppException(ErrorCode.STORE_NOT_FOUND)));
 
         // Quy tắc: Giới hạn tối đa 10 nhân viên cho mỗi shop
         if (storeStaffRepository.countByStoreId(store.getId()) >= MAX_STAFF_PER_STORE) {
             throw new AppException(ErrorCode.STORE_STAFF_LIMIT_REACHED);
         }
 
-        User staffUser = userRepository.findByEmailIgnoreCase(request.email().trim())
+        User staffUser = userRepository.findByEmailForUpdate(request.email().trim())
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
 
         // Quy tắc: Chủ shop không được tự thêm chính mình
@@ -195,6 +197,10 @@ public class StoreStaffService {
         Store store = storeRepository.findByOwnerId(ownerId)
                 .orElseThrow(() -> new AppException(ErrorCode.STORE_NOT_FOUND));
 
+        return requireActive(store);
+    }
+
+    private Store requireActive(Store store) {
         if (store.getStatus() == StoreStatus.BLOCKED) {
             throw new AppException(ErrorCode.STORE_BLOCKED);
         }

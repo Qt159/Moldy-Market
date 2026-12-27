@@ -192,12 +192,15 @@ class OrderLifecycleTest {
         payment.setStatus(PaymentStatus.SUCCESSFUL);
         order.setPaidAt(Instant.now());
         order.setStatus(OrderStatus.SHIPPING);
+        var adminId = UUID.randomUUID();
+        user.setId(adminId);
         service.markDelivered(orderId);
+        user.setId(buyerId);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.DELIVERED);
         assertThat(order.getDeliveredAt()).isNotNull();
         assertThat(order.getReturnDeadline()).isNull();
         verify(applicationEventPublisher).publishEvent(new OrderStatusChangedEvent(
-                orderId, buyerId, order.getSellerId(), null, OrderStatus.SHIPPING, OrderStatus.DELIVERED));
+                orderId, buyerId, order.getSellerId(), adminId, OrderStatus.SHIPPING, OrderStatus.DELIVERED));
 
         service.confirmReceivedByBuyer(orderId);
         service.confirmReceivedByBuyer(orderId);

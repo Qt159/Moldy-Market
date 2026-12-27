@@ -15,9 +15,12 @@ import com.moldy.moldymarket.dispute.event.DisputeStatusChangedEvent;
 import com.moldy.moldymarket.dispute.mapper.DisputeMapper;
 import com.moldy.moldymarket.dispute.repository.DisputeRepository;
 import com.moldy.moldymarket.order.enums.OrderStatus;
+import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.repository.OrderRepository;
 import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.service.OrderFundsService;
+import com.moldy.moldymarket.order.entity.OrderFunds;
+import com.moldy.moldymarket.order.repository.OrderFundsRepository;
 
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -46,6 +49,7 @@ public class DisputeService {
     CurrentUser currentUser;
     DisputeMapper disputeMapper;
     OrderFundsService orderFundsService;
+    OrderFundsRepository fundsRepository;
     ApplicationEventPublisher applicationEventPublisher;
     FileStorageService fileStorageService;
 
@@ -87,7 +91,10 @@ public class DisputeService {
             disputeRequest.setImageFileIds(mediaIds);
             disputeRepository.save(disputeRequest);
         }
+        OrderStatus previous = order.getStatus();
         order.setStatus(OrderStatus.DISPUTED);
+        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(order.getId(), order.getBuyerId(),
+                order.getSellerId(), user.getId(), previous, OrderStatus.DISPUTED, request.reason().name()));
 
         return withMedia(disputeMapper.toDisputeResponse(disputeRequest), disputeRequest);
     }
@@ -129,6 +136,8 @@ public class DisputeService {
         requireOpenDispute(order, disputeRequest);
         order.setStatus(resolveStatusBeforeDispute(order));
         disputeRequest.cancel();
+        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(order.getId(), order.getBuyerId(),
+                order.getSellerId(), order.getBuyerId(), OrderStatus.DISPUTED, order.getStatus(), "Dispute cancelled"));
         return withMedia(disputeMapper.toDisputeResponse(disputeRequest), disputeRequest);
     }
 
@@ -167,6 +176,8 @@ public class DisputeService {
                 order.setStatus(resolveStatusBeforeDispute(order));
             }
         }
+        applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(order.getId(), order.getBuyerId(),
+                order.getSellerId(), user.getId(), OrderStatus.DISPUTED, order.getStatus(), request.note()));
         applicationEventPublisher.publishEvent(new DisputeStatusChangedEvent(
                 disputeRequest.getId(),
                 disputeRequest.getOrderId(),
@@ -209,8 +220,15 @@ public class DisputeService {
                         Function.identity(),
                         (existing, replacement) -> existing
                 ));
+        var approved = disputes.stream().filter(d -> d.getStatus() == DisputeStatus.APPROVED)
+                .map(DisputeRequest::getOrderId).distinct().toList();
+        Map<UUID, java.math.BigDecimal> refunds = approved.isEmpty() ? Map.of()
+                : fundsRepository.findAllById(approved).stream()
+                .filter(f -> f.getState() == OrderFunds.State.REFUNDED)
+                .collect(Collectors.toMap(OrderFunds::getOrderId, OrderFunds::getBuyerPaidAmount));
         return disputes.stream()
-                .map(dispute -> disputeMapper.toDisputeSummaryResponse(dispute, ordersById.get(dispute.getOrderId())))
+                .map(dispute -> disputeMapper.toDisputeSummaryResponse(dispute, ordersById.get(dispute.getOrderId()),
+                        refunds.get(dispute.getOrderId())))
                 .toList();
     }
 

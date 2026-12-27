@@ -11,7 +11,7 @@ ALTER TABLE order_funds
 ALTER TABLE order_funds
     ADD CONSTRAINT order_funds_state_check CHECK (
         state IN ('HELD', 'CAPTURED', 'REFUNDED', 'PENDING_BANK_TRANSFER',
-                  'BANK_TRANSFER_COMPLETED', 'BANK_ACCOUNT_INVALID')
+                  'BANK_TRANSFER_COMPLETED', 'BANK_ACCOUNT_INVALID', 'RECONCILIATION_REQUIRED')
     ),
     ADD CONSTRAINT order_funds_invalid_bank_check CHECK (
         CASE WHEN state = 'BANK_ACCOUNT_INVALID' THEN

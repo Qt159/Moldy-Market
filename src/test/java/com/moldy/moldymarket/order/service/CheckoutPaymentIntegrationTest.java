@@ -68,6 +68,18 @@ import com.moldy.moldymarket.common.storage.enums.FileStatus;
 import com.moldy.moldymarket.wallet.dto.request.SubmitEvidenceRequest;
 import com.moldy.moldymarket.wallet.service.TransferEvidenceService;
 import java.nio.file.Path;
+import com.moldy.moldymarket.common.storage.dto.request.PresignedUrlRequest;
+import com.moldy.moldymarket.common.storage.service.FileStorageService;
+import com.moldy.moldymarket.order.repository.OrderStatusHistoryRepository;
+import com.moldy.moldymarket.security.user.CustomUserDetails;
+import com.moldy.moldymarket.store.dto.request.CreateStoreRequest;
+import com.moldy.moldymarket.store.dto.request.AddStaffRequest;
+import com.moldy.moldymarket.store.service.StoreService;
+import com.moldy.moldymarket.store.service.StoreStaffService;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -112,6 +124,8 @@ class CheckoutPaymentIntegrationTest {
     static void databaseProperties(DynamicPropertyRegistry properties) {
         properties.add("spring.jpa.properties.hibernate.session_factory.statement_inspector",
                 () -> QueryCounter.class.getName());
+        properties.add("app.storage.local-s3", () -> Boolean.getBoolean("moldy.test.local-s3"));
+        properties.add("aws.s3.bucket-name", () -> "moldy-market-local");
         properties.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         properties.add("spring.datasource.username", POSTGRES::getUsername);
         properties.add("spring.datasource.password", POSTGRES::getPassword);
@@ -200,6 +214,7 @@ class CheckoutPaymentIntegrationTest {
                             .setParameter(1, checkoutId)
                             .executeUpdate();
                 }
+                delete("delete from OrderStatusHistory h where h.orderId in (select o.id from Order o where o.checkoutGroup.id in :ids)", checkoutIds);
                 delete("delete from DisputeRequest d where d.orderId in (select o.id from Order o where o.checkoutGroup.id in :ids)", checkoutIds);
                 delete("delete from OrderFunds f where f.orderId in (select o.id from Order o where o.checkoutGroup.id in :ids)", checkoutIds);
                 delete("delete from Payment p where p.checkoutGroupId in :ids",checkoutIds);
@@ -217,6 +232,13 @@ class CheckoutPaymentIntegrationTest {
                 delete("delete from Cart c where c.user.id in :ids",userIds);
             }
             if(!productIds.isEmpty()) delete("delete from Product p where p.id in :ids",productIds);
+            if (!userIds.isEmpty()) {
+                delete("delete from UserRole r where r.user.id in :ids", userIds);
+                em.createQuery("select s from StoreStaff s where s.user.id in :ids",
+                        com.moldy.moldymarket.store.entity.StoreStaff.class)
+                        .setParameter("ids", userIds).getResultList().forEach(em::remove);
+                em.flush();
+            }
             if(!userIds.isEmpty()) delete("delete from Store s where s.ownerId in :ids",userIds);
             if(!userIds.isEmpty()) delete("delete from User u where u.id in :ids",userIds);
         });
@@ -242,6 +264,117 @@ class CheckoutPaymentIntegrationTest {
             assertThat(em.createQuery("select p.matchStatus from PaymentTransaction p where p.externalId=:id",MatchStatus.class)
                     .setParameter("id",externalIds.get(1)).getSingleResult()).isEqualTo(MatchStatus.DUPLICATE);
         });
+    }
+
+    private UsernamePasswordAuthenticationToken account(UUID id) {
+        var details = mock(CustomUserDetails.class);
+        when(details.getUserId()).thenReturn(id);
+        return new UsernamePasswordAuthenticationToken(details, null, List.of(
+                new SimpleGrantedAuthority("ROLE_USER"), new SimpleGrantedAuthority("STORE_STATS_VIEW")));
+    }
+
+    @Test void emptyOrdersAndInvalidAnalyticsAreClientResponses() throws Exception {
+        mvc.perform(get("/api/v1/orders/me").with(SecurityMockMvcRequestPostProcessors.user(buyerEmail)
+                .authorities(new SimpleGrantedAuthority("ROLE_USER"), new SimpleGrantedAuthority("ORDER_TRACK"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isArray()).andExpect(jsonPath("$.data").isEmpty());
+        for (var query : List.of("revenue?from=2026-12-27&to=2026-12-26", "top-products?limit=21")) {
+            mvc.perform(get("/api/v1/analytics/seller/" + query)
+                    .with(SecurityMockMvcRequestPostProcessors.authentication(account(sellerId))))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+    }
+
+    private List<String> race(Runnable first, Runnable second) throws Exception {
+        var start = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var tasks = List.of(first, second).stream().map(action -> pool.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                try {
+                    action.run();
+                    return "OK";
+                } catch (AppException ex) {
+                    return ex.getErrorCode().name();
+                }
+            })).toList();
+            return List.of(tasks.get(0).get(30, TimeUnit.SECONDS), tasks.get(1).get(30, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test void concurrentRegistrationsHaveOnlyOneWinner(@Autowired StoreService stores) throws Exception {
+        var owner = account(buyerId);
+        assertThat(race(
+                () -> stores.registerStore(owner, new CreateStoreRequest("Shop A", "desc", "addr")),
+                () -> stores.registerStore(owner, new CreateStoreRequest("Shop B", "desc", "addr"))))
+                .containsExactlyInAnyOrder("OK", "STORE_ALREADY_EXISTS");
+    }
+
+    @Test void simultaneousMembershipAndOwnershipAreExclusive(@Autowired StoreService stores,
+                                                               @Autowired StoreStaffService staff) throws Exception {
+        tx.executeWithoutResult(s -> addStore(sellerId, productIds.get(0)));
+        var candidate = account(buyerId);
+        var owner = account(sellerId);
+        var outcome = race(
+                () -> stores.registerStore(candidate, new CreateStoreRequest("Shop C", "desc", "addr")),
+                () -> staff.addStaff(owner, new AddStaffRequest(buyerEmail, Set.of())));
+        assertThat(outcome).containsOnlyOnce("OK")
+                .containsAnyOf("STAFF_ALREADY_EMPLOYED", "CANNOT_ADD_STORE_OWNER_AS_STAFF");
+    }
+
+    @Test void twoStaffInvitationsCannotExceedTen(@Autowired StoreStaffService staff) throws Exception {
+        tx.executeWithoutResult(s -> {
+            var store = addStore(sellerId, productIds.get(0));
+            for (int i = 0; i < 9; i++) {
+                em.persist(new com.moldy.moldymarket.store.entity.StoreStaff(store, user(), Set.of()));
+            }
+        });
+        var owner = account(sellerId);
+        assertThat(race(
+                () -> staff.addStaff(owner, new AddStaffRequest(buyerEmail, Set.of())),
+                () -> staff.addStaff(owner, new AddStaffRequest(otherSellerEmail, Set.of()))))
+                .containsExactlyInAnyOrder("OK", "STORE_STAFF_LIMIT_REACHED");
+    }
+
+    @Test void historyAndSellerNotificationCommitOnceAfterPayment(@Autowired OrderStatusHistoryRepository history,
+                                                                   @Autowired JdbcTemplate jdbc) {
+        var checkout = create(PaymentMethod.ONLINE_BANKING, List.of(productIds.get(0)));
+        var id = checkout.orders().get(0).id();
+        var sql = "select count(*) from notifications where user_id=? and reference_type='ORDER' and reference_id=?";
+        assertThat(jdbc.queryForObject(sql, Integer.class, sellerId, id.toString())).isZero();
+        var bank = incoming(checkout.id());
+        doThrow(new IllegalStateException("rollback")).when(carts).removePurchasedItems(any(), anyCollection());
+        assertThatThrownBy(() -> transferService.process(bank)).isInstanceOf(RuntimeException.class);
+        reset(carts);
+        assertThat(history.findByOrderIdOrderByCreatedAtAsc(id)).hasSize(1);
+        assertThat(jdbc.queryForObject(sql, Integer.class, sellerId, id.toString())).isZero();
+        transferService.process(bank);
+        transferService.process(bank);
+        assertThat(jdbc.queryForObject(sql, Integer.class, sellerId, id.toString())).isOne();
+        authenticate(sellerEmail, "USER");
+        orders.confirmOrder(id);
+        orders.confirmOrder(id);
+        var rows = history.findByOrderIdOrderByCreatedAtAsc(id);
+        assertThat(rows).extracting(row -> row.getToStatus()).containsExactly(
+                OrderStatus.PENDING_PAYMENT, OrderStatus.PENDING_CONFIRMED, OrderStatus.CONFIRMED);
+        assertThat(rows.get(0).getActorId()).isEqualTo(buyerId);
+        assertThat(rows.get(1).getActorId()).isNull();
+        assertThat(rows.get(2).getActorId()).isEqualTo(sellerId);
+        assertThat(jdbc.queryForObject(sql, Integer.class, buyerId, id.toString())).isOne();
+    }
+
+    @Test void codNotifiesSellerImmediatelyAndRecordsCancellation(@Autowired OrderStatusHistoryRepository history,
+                                                                  @Autowired JdbcTemplate jdbc) {
+        var checkout = create(PaymentMethod.COD, List.of(productIds.get(0)));
+        var id = checkout.orders().get(0).id();
+        assertThat(jdbc.queryForObject("select count(*) from notifications where user_id=? and reference_id=?",
+                Integer.class, sellerId, id.toString())).isOne();
+        orders.expireSellerConfirmation(id, Instant.now().plus(2, ChronoUnit.DAYS));
+        var rows = history.findByOrderIdOrderByCreatedAtAsc(id);
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(1).getToStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(rows.get(1).getNote()).contains("deadline");
     }
 
     @Test void failingCartWriteRollsBackReceiptPaymentOrdersAndProductsAndCanRetry() {
@@ -695,6 +828,43 @@ class CheckoutPaymentIntegrationTest {
                 """, UUID.class, id.toString())).containsExactly(otherSellerId);
     }
 
+    // Opt in with -Dmoldy.test.local-s3=true and the local-s3 profile's bucket on 127.0.0.1:8333.
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "moldy.test.local-s3", matches = "true")
+    void uploadAndReadLocalSettlementProof(@Autowired FileStorageService files) throws Exception {
+        var id = claimedStorePayout();
+        authenticatePortalAdmin(buyerEmail);
+        var png = new java.io.ByteArrayOutputStream();
+        var image = new java.awt.image.BufferedImage(40, 24, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        image.setRGB(1, 1, 0x33cc99);
+        javax.imageio.ImageIO.write(image, "png", png);
+        var request = new PresignedUrlRequest();
+        request.setPurpose(FilePurpose.TRANSFER_EVIDENCE);
+        request.setFilename("proof.png");
+        request.setContentType("image/png");
+        request.setFileSize((long) png.size());
+        var upload = files.createUploadUrl(buyerId, request);
+        assertThat(upload.uploadUrl()).startsWith("http://127.0.0.1:8333/moldy-market-local/");
+        var http = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build();
+        var put = HttpRequest.newBuilder(URI.create(upload.uploadUrl())).header("Content-Type", "image/png")
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(png.toByteArray())).build();
+        var result = http.send(put, HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).isEqualTo(200);
+        assertThatThrownBy(() -> files.confirmUpload(upload.fileId(), sellerId)).isInstanceOf(AppException.class);
+        assertThat(files.confirmUpload(upload.fileId(), buyerId).status()).isEqualTo(FileStatus.AVAILABLE);
+        assertThatThrownBy(() -> files.generateDownloadUrl(upload.fileId(), sellerId)).isInstanceOf(AppException.class);
+        fundsService.completeBankTransfer(id, List.of(upload.fileId()), "Local proof", buyerId);
+        var evidence = fundsService.getSettlement(id, buyerId).evidence();
+        assertThat(evidence.media()).hasSize(1);
+        var view = evidence.media().get(0).viewUrl();
+        assertThat(view).startsWith("http://127.0.0.1:8333/moldy-market-local/");
+        var get = HttpRequest.newBuilder(URI.create(view)).GET().build();
+        var downloaded = http.send(get, HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(downloaded.statusCode()).isEqualTo(200);
+        assertThat(downloaded.body()).isEqualTo(png.toByteArray());
+        assertWallet(otherSellerEmail, 0, 0, 0);
+    }
+
     @Test void bankCompletionAndWalletFallbackAreMutuallyExclusive() throws Exception {
         var id = claimedStorePayout();
         var fileId = tx.execute(status -> {
@@ -817,6 +987,144 @@ class CheckoutPaymentIntegrationTest {
         });
     }
 
+    private UUID completedCodForReconciliation() {
+        UUID id = create(PaymentMethod.COD, List.of(productIds.get(0))).orders().get(0).id();
+        authenticate(sellerEmail, "USER");
+        orders.confirmOrder(id);
+        authenticate(buyerEmail, "ADMIN");
+        orders.startShipping(id);
+        orders.markDelivered(id);
+        orders.receivedCOD(id);
+        authenticate(buyerEmail, "USER");
+        orders.confirmReceivedByBuyer(id);
+        return id;
+    }
+
+    private void migrateLegacyFunds(JdbcTemplate jdbc) throws Exception {
+        jdbc.execute(Files.readString(Path.of("deploy/sql/20261227-order-funds-reconciliation.sql")));
+    }
+
+    private void confirmUnpaid(JdbcTemplate jdbc, UUID id, UUID owner, boolean confirmed) throws Exception {
+        String review = Files.readString(Path.of("deploy/operations/confirm-unpaid-cod.sql"));
+        tx.executeWithoutResult(status -> {
+            jdbc.execute(review);
+            jdbc.queryForObject("select pg_temp.confirm_unpaid_cod(?, ?, ?, ?, ?, ?)", Object.class,
+                    id, em.find(Order.class, id).getOrderCode(), owner, BigDecimal.TEN, "Test review", confirmed);
+        });
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void reviewedLegacyCodUsesOnlyApprovedShopOwner(boolean bank, @Autowired JdbcTemplate jdbc) throws Exception {
+        var id = completedCodForReconciliation();
+        tx.executeWithoutResult(status -> {
+            var store = addStore(otherSellerId, productIds.get(0));
+            em.find(Order.class, id).setStoreId(store.getId());
+            if (bank) {
+                var owner = em.find(User.class, otherSellerId);
+                owner.setBankName("Test bank");
+                owner.setBankAccountNumber("0012345678");
+            }
+        });
+        expireDisputeWindow(id);
+        fundsRepository.deleteById(id);
+        migrateLegacyFunds(jdbc);
+        assertThatThrownBy(() -> confirmUnpaid(jdbc, id, sellerId, true))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        assertThatThrownBy(() -> confirmUnpaid(jdbc, id, otherSellerId, false))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        confirmUnpaid(jdbc, id, otherSellerId, true);
+        assertThatThrownBy(() -> confirmUnpaid(jdbc, id, otherSellerId, true))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        migrateLegacyFunds(jdbc);
+        var reviewed = fundsRepository.findById(id).orElseThrow();
+        assertThat(reviewed.getReconciledOwnerId()).isEqualTo(otherSellerId);
+        assertThat(reviewed.isHeld()).isTrue();
+
+        var storeId = tx.execute(status -> em.find(Order.class, id).getStoreId());
+        jdbc.update("update stores set owner_id=? where id=?", sellerId, storeId);
+        assertThatThrownBy(() -> fundsService.releaseIfDue(id, Instant.now()))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ORDER_FUNDS_RECONCILIATION_REQUIRED);
+        jdbc.update("update stores set owner_id=? where id=?", otherSellerId, storeId);
+        fundsService.releaseIfDue(id, Instant.now());
+        fundsService.releaseIfDue(id, Instant.now());
+        assertThat(fundsRepository.findById(id).orElseThrow().getState())
+                .isEqualTo(bank ? OrderFunds.State.PENDING_BANK_TRANSFER : OrderFunds.State.CAPTURED);
+        assertThat(balance(sellerId)).isZero();
+        assertThat(balance(otherSellerId)).isEqualByComparingTo(bank ? "0" : "10");
+        assertThat(jdbc.queryForObject("select count(*) from wallet_transaction where reference_id = ?",
+                Integer.class, id.toString())).isEqualTo(bank ? 0 : 1);
+    }
+
+    @Test
+    void legacyCodNeverAutoPaysAndRemainsVisibleAfterReplay(@Autowired JdbcTemplate jdbc) throws Exception {
+        var id = completedCodForReconciliation();
+        expireDisputeWindow(id);
+        fundsRepository.deleteById(id);
+        migrateLegacyFunds(jdbc);
+        migrateLegacyFunds(jdbc);
+        var funds = fundsRepository.findById(id).orElseThrow();
+        assertThat(funds.getState()).isEqualTo(OrderFunds.State.RECONCILIATION_REQUIRED);
+        assertThat(funds.getSettledAt()).isNull();
+        assertThat(fundsRepository.findDueOrderIds(OrderStatus.COMPLETED, OrderFunds.State.HELD, Instant.now()))
+                .doesNotContain(id);
+        fundsService.releaseIfDue(id, Instant.now());
+        assertThatThrownBy(() -> fundsService.claimSettlement(id, buyerId)).isInstanceOf(AppException.class);
+        var balances = fundsRepository.getSellerBalances(sellerId);
+        assertThat(balances.getHeldBalance()).isZero();
+        assertThat(balances.getPendingSettlementBalance()).isZero();
+        assertThat(balance(sellerId)).isZero();
+        assertThat(walletTransactions.existsByIdempotencyKey("order-payout:" + id)).isFalse();
+        var audit = Files.readString(Path.of("deploy/audit/paid-orders-without-funds.sql"));
+        assertThat(jdbc.queryForList(audit)).anyMatch(row -> id.equals(row.get("order_id"))
+                && "RECONCILIATION_REQUIRED".equals(row.get("ledger_status")));
+    }
+
+    @Test
+    void legacyCodRestoresVerifiedRefundWithoutCreditingAgain(@Autowired JdbcTemplate jdbc) throws Exception {
+        var id = completedCodForReconciliation();
+        approveDispute(openDispute(id));
+        var balanceBefore = balance(buyerId);
+        assertThat(balanceBefore).isEqualByComparingTo("10");
+        fundsRepository.deleteById(id);
+        migrateLegacyFunds(jdbc);
+        migrateLegacyFunds(jdbc);
+        var restored = fundsRepository.findById(id).orElseThrow();
+        assertThat(restored.getState()).isEqualTo(OrderFunds.State.REFUNDED);
+        assertThat(restored.getSettledAt()).isNotNull();
+        assertThat(balance(buyerId)).isEqualByComparingTo(balanceBefore);
+        assertThat(jdbc.queryForObject("select count(*) from wallet_transaction where reference_id = ?",
+                Integer.class, id.toString())).isEqualTo(1);
+    }
+
+    @Test
+    void legacyCodDoesNotInferRefundFromOrderStatusAlone(@Autowired JdbcTemplate jdbc) throws Exception {
+        var id = completedCodForReconciliation();
+        fundsRepository.deleteById(id);
+        jdbc.update("update orders set order_status = ? where id = ?", OrderStatus.REFUNDED.ordinal(), id);
+        migrateLegacyFunds(jdbc);
+        assertThat(fundsRepository.findById(id).orElseThrow().getState())
+                .isEqualTo(OrderFunds.State.RECONCILIATION_REQUIRED);
+        assertThat(balance(buyerId)).isZero();
+    }
+
+    @Test
+    void ledgerGuardsRejectOrphansAndInvalidAmountsWithoutReplacingAnExistingHold(
+            @Autowired JdbcTemplate jdbc) throws Exception {
+        var id = completedCodForReconciliation();
+        migrateLegacyFunds(jdbc);
+        assertThat(fundsRepository.findById(id).orElseThrow().getState()).isEqualTo(OrderFunds.State.HELD);
+        assertThatThrownBy(() -> jdbc.update("update order_funds set order_id = ? where order_id = ?",
+                UUID.randomUUID(), id)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        for (int amount : new int[]{-1, 11}) {
+            assertThatThrownBy(() -> jdbc.update(
+                    "update order_funds set seller_payout_amount = ? where order_id = ?", amount, id))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        }
+        assertThat(fundsRepository.findById(id).orElseThrow().getSellerPayoutAmount()).isEqualByComparingTo("10");
+    }
+
     @Test void codMovesThroughOwnerConfirmationAdminDeliveryAndCollection() {
         var checkout=create(PaymentMethod.COD,List.of(productIds.get(0)));
         UUID orderId=checkout.orders().get(0).id();
@@ -931,6 +1239,13 @@ class CheckoutPaymentIntegrationTest {
         assertThat(walletTransactions.existsByIdempotencyKey("order-payout:" + orderId)).isFalse();
         assertThat(fundsRepository.findById(orderId).orElseThrow().getState()).isEqualTo(OrderFunds.State.REFUNDED);
         assertThat(orderStatus(orderId)).isEqualTo(OrderStatus.REFUNDED);
+        authenticate(buyerEmail, "USER");
+        var buyerView = disputes.getAllMyDispute().get(0);
+        authenticate(sellerEmail, "USER");
+        var sellerView = disputes.getAllMyDisputeAsSeller().get(0);
+        assertThat(buyerView.refundedAmount()).isEqualByComparingTo("10");
+        assertThat(sellerView.refundedAmount()).isEqualByComparingTo(buyerView.refundedAmount());
+        assertThat(sellerView.reason()).isEqualTo(buyerView.reason());
     }
 
     @Test

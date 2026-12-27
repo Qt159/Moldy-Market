@@ -20,11 +20,12 @@ public interface DisputeMapper {
     @Mapping(target = "firstItemTitle", expression = "java(extractFirstItemTitle(order))")
     @Mapping(target = "firstItemImageUrl", expression = "java(extractFirstItemImageUrl(order))")
     @Mapping(target = "totalAmount", source = "order.totalAmount")
+    @Mapping(target = "refundedAmount", source = "refundedAmount")
     @Mapping(target = "reason", source = "disputeRequest.reason")
     @Mapping(target = "status", source = "disputeRequest.status")
     @Mapping(target = "decisionNote", source = "disputeRequest.decisionNote")
     @Mapping(target = "createdAt", source = "disputeRequest.createdAt")
-    DisputeSummaryResponse toDisputeSummaryResponse(DisputeRequest disputeRequest, Order order);
+    DisputeSummaryResponse toDisputeSummaryResponse(DisputeRequest disputeRequest, Order order, java.math.BigDecimal refundedAmount);
 
     default String extractFirstItemTitle(Order order) {
         if (order == null || order.getOrderItems() == null || order.getOrderItems().isEmpty()) {

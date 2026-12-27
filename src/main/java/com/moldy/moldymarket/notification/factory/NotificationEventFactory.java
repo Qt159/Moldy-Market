@@ -5,6 +5,8 @@ import com.moldy.moldymarket.dispute.event.DisputeStatusChangedEvent;
 import com.moldy.moldymarket.dispute.enums.DisputeStatus;
 import com.moldy.moldymarket.offer.event.OfferEvent;
 import com.moldy.moldymarket.order.event.OrderCreatedEvent;
+import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
+import com.moldy.moldymarket.order.enums.OrderStatus;
 import com.moldy.moldymarket.order.event.SellerSettlementCompletedEvent;
 import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
 import com.moldy.moldymarket.user.entity.User;
@@ -39,6 +41,36 @@ public class NotificationEventFactory {
                 || event.orderCode() == null || event.orderCode().isBlank()) return List.of();
         return List.of(create(event.sellerId(), "OrderCreated", NotificationType.ORDER_CREATED, "ORDER", event.orderId().toString(),
                 event.orderId() + ":created", false, "Đơn hàng mới", "Bạn vừa nhận được đơn hàng #" + event.orderCode() + "."));
+    }
+
+    public List<NotificationEvent> from(OrderStatusChangedEvent event) {
+        // Dispute decisions already notify both parties through DisputeStatusChangedEvent.
+        if (event.oldStatus() == null || event.oldStatus() == event.newStatus()
+                || event.oldStatus() == OrderStatus.DISPUTED) return List.of();
+        return switch (event.newStatus()) {
+            case CONFIRMED -> orderUpdate(event, NotificationType.ORDER_CONFIRMED, "Người bán đã xác nhận đơn hàng.", false);
+            case SHIPPING -> orderUpdate(event, NotificationType.ORDER_SHIPPED, "Đơn hàng đang được giao.", false);
+            case DELIVERED -> orderUpdate(event, NotificationType.ORDER_DELIVERED, "Đơn hàng đã được giao.", false);
+            case COMPLETED -> orderUpdate(event, NotificationType.ORDER_COMPLETED, "Đơn hàng đã hoàn tất.", true);
+            case EXPIRED -> orderUpdate(event, NotificationType.PAYMENT_EXPIRED, "Đã hết hạn thanh toán đơn hàng.", false);
+            case CANCELLED -> orderUpdate(event, NotificationType.ORDER_CANCELLED, "Đơn hàng đã bị hủy.",
+                    event.oldStatus() != OrderStatus.PENDING_PAYMENT);
+            case REFUNDED -> orderUpdate(event, NotificationType.ESCROW_REFUNDED, "Đơn hàng đã được hoàn tiền.", true);
+            case DISPUTED -> orderUpdate(event, NotificationType.DISPUTE_OPENED, "Đơn hàng có khiếu nại mới.", true);
+            default -> List.of();
+        };
+    }
+
+    private List<NotificationEvent> orderUpdate(OrderStatusChangedEvent event, NotificationType type,
+                                                String message, boolean notifySeller) {
+        var recipients = new java.util.LinkedHashSet<UUID>();
+        recipients.add(event.buyerId());
+        if (notifySeller) recipients.add(event.sellerId());
+        recipients.remove(null);
+        recipients.remove(event.actorId());
+        return recipients.stream().map(id -> create(id, "OrderStatusChanged", type, "ORDER",
+                event.orderId().toString(), event.orderId() + ":" + event.newStatus(), false,
+                "Cập nhật đơn hàng", message)).toList();
     }
 
     public List<NotificationEvent> from(PaymentCompletedEvent event) {

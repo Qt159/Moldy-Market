@@ -140,8 +140,7 @@ public class OrderService {
     public List<OrderResponse> getAllOrderByBuyerId(){
         var user = currentUser.findCurrentUser();
         var orders = orderRepository.findAllByBuyerIdOrderByCreatedAtDesc(user.getId());
-        if(orders.isEmpty())
-            throw new AppException(ErrorCode.ORDER_LIST_NOT_FOUND);
+        if (orders.isEmpty()) return List.of();
         return orderResponses.toResponses(orders);
     }
 
@@ -248,7 +247,7 @@ public class OrderService {
                         order.getId(),
                         order.getBuyerId(),
                         order.getSellerId(),
-                        null,
+                        userId,
                         oldStatus,
                         OrderStatus.CONFIRMED
                 )
@@ -267,7 +266,7 @@ public class OrderService {
         order.setStatus(OrderStatus.SHIPPING);
         order.setShippedAt(Instant.now());
         applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
-                order.getId(), order.getBuyerId(), order.getSellerId(), null,
+                order.getId(), order.getBuyerId(), order.getSellerId(), currentUser.findCurrentUser().getId(),
                 oldStatus, OrderStatus.SHIPPING));
         return orderResponses.toResponse(order);
     }
@@ -283,7 +282,7 @@ public class OrderService {
         order.setStatus(OrderStatus.DELIVERED);
         order.setDeliveredAt(Instant.now());
         applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
-                order.getId(), order.getBuyerId(), order.getSellerId(), null,
+                order.getId(), order.getBuyerId(), order.getSellerId(), currentUser.findCurrentUser().getId(),
                 oldStatus, order.getStatus()));
         return orderResponses.toResponse(order);
     }

@@ -14,6 +14,7 @@ public record DisputeSummaryResponse(
         String firstItemTitle,
         String firstItemImageUrl,
         BigDecimal totalAmount,
+        BigDecimal refundedAmount,
         DisputeReason reason,
         DisputeStatus status,
         String decisionNote,

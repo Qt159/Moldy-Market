@@ -7,6 +7,7 @@ import com.moldy.moldymarket.notification.outbox.OutboxService;
 import com.moldy.moldymarket.notification.service.NotificationService;
 import com.moldy.moldymarket.offer.event.OfferEvent;
 import com.moldy.moldymarket.order.event.OrderCreatedEvent;
+import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.event.SellerSettlementCompletedEvent;
 import com.moldy.moldymarket.payment.event.PaymentCompletedEvent;
 import com.moldy.moldymarket.user.event.UserAccountStatusChangedEvent;
@@ -26,6 +27,12 @@ public class NotificationEventListener {
     private final NotificationEventFactory factory;
     private final NotificationService notificationService;
     private final OutboxService outboxService;
+
+    @Transactional(propagation = Propagation.REQUIRED)
+    @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+    public void onOrderStatusChanged(OrderStatusChangedEvent event) {
+        persist(factory.from(event));
+    }
 
     @Transactional(propagation = Propagation.REQUIRED)
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT, fallbackExecution = true)

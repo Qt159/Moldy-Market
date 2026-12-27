@@ -10,5 +10,11 @@ public record OrderStatusChangedEvent(
         UUID sellerId,
         UUID actorId,
         OrderStatus oldStatus,
-        OrderStatus newStatus) {
+        OrderStatus newStatus,
+        String note) {
+
+    public OrderStatusChangedEvent(UUID orderId, UUID buyerId, UUID sellerId, UUID actorId,
+                                   OrderStatus oldStatus, OrderStatus newStatus) {
+        this(orderId, buyerId, sellerId, actorId, oldStatus, newStatus, null);
+    }
 }

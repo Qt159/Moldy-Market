@@ -11,7 +11,7 @@ import com.moldy.moldymarket.order.dto.request.CheckoutGroupRequest;
 import com.moldy.moldymarket.order.dto.request.OrderItemRequest;
 import com.moldy.moldymarket.order.dto.response.CheckoutResponse;
 import com.moldy.moldymarket.order.entity.CheckoutGroup;
-import com.moldy.moldymarket.order.event.OrderCreatedEvent;
+import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.mapper.CheckoutMapper;
 import com.moldy.moldymarket.order.mapper.OrderMapper;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
@@ -155,7 +155,7 @@ class CheckoutGroupServiceTest {
         assertThat(response.totalAmount()).isEqualByComparingTo(BigDecimal.valueOf(2500000));
         verify(checkoutGroupRepository).save(any(CheckoutGroup.class));
         verify(orderRepository).saveAll(anyList());
-        verify(applicationEventPublisher).publishEvent(any(OrderCreatedEvent.class));
+        verify(applicationEventPublisher).publishEvent(any(OrderStatusChangedEvent.class));
         verify(paymentService).createPayment(any(), eq(PaymentMethod.ONLINE_BANKING));
     }
 

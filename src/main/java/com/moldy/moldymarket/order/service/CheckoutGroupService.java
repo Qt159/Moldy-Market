@@ -16,7 +16,7 @@ import com.moldy.moldymarket.order.entity.Order;
 import com.moldy.moldymarket.order.entity.OrderItem;
 import com.moldy.moldymarket.order.enums.CheckoutGroupStatus;
 import com.moldy.moldymarket.order.enums.OrderStatus;
-import com.moldy.moldymarket.order.event.OrderCreatedEvent;
+import com.moldy.moldymarket.order.event.OrderStatusChangedEvent;
 import com.moldy.moldymarket.order.mapper.CheckoutMapper;
 import com.moldy.moldymarket.order.mapper.OrderMapper;
 import com.moldy.moldymarket.order.repository.CheckoutGroupRepository;
@@ -224,8 +224,8 @@ public class CheckoutGroupService {
         checkoutGroup.setOrders(orders);
 
         orderRepository.saveAll(orders);
-        orders.forEach(order -> applicationEventPublisher.publishEvent(new OrderCreatedEvent(
-                order.getId(), order.getBuyerId(), order.getSellerId(), order.getOrderCode())));
+        orders.forEach(order -> applicationEventPublisher.publishEvent(new OrderStatusChangedEvent(
+                order.getId(), order.getBuyerId(), order.getSellerId(), order.getBuyerId(), null, order.getStatus())));
 
         List<OrderSummaryResponse> orderSummaries = orders.stream().map(orderMapper::toSummary).toList();
 
